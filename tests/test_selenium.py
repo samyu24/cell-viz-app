@@ -496,7 +496,7 @@ def main() -> int:
                             lambda t=txt: f"Found '{t}'" if t in driver.find_element(By.ID, "experiment-workspace-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
 
         # Test clicking workspace navigation buttons across 2 cycles (14 cases)
-        section_labels = ["Overview", "MTT", "Fluorescence", "Reports", "Plate Layout", "Metadata", "Activity"]
+        section_labels = ["Overview", "MTT Analysis", "Fluorescence Analysis", "Report", "PLATE LAYOUT", "METADATA SHEET", "AUDIT TRAIL"]
         for cycle in range(1, 3):
             for lbl in section_labels:
                 def _click_ws_tab(label=lbl):
@@ -511,7 +511,7 @@ def main() -> int:
 
         # Workspace quick save + exit back to main layout (3 cases)
         runner.run_case("Experiment Workspace", "Click Quick Save button in workspace", "button:SAVE", "Saves cleanly",
-                        lambda: (driver.find_element(By.XPATH, "//*[@id='experiment-workspace-root']//button[contains(., 'SAVE') or contains(., 'SAVED')]").click(), "Triggered quick save")[1])
+                        lambda: (driver.find_element(By.XPATH, "//*[@id='experiment-workspace-root']//header//button[contains(., 'SAVE') or contains(., 'SAVED')]").click(), "Triggered quick save")[1])
 
         def _exit_workspace():
             wait_clickable(driver, By.XPATH, "//button[@title='Return to Experiments List']").click()

@@ -45,7 +45,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
   const login = async (email: string, password: string) => {
     setError(null);
-    setIsLoading(true);
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -62,13 +61,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       setError(err.message);
       throw err;
-    } finally {
-      setIsLoading(false);
     }
   };
   const signup = async (email: string, password: string, name?: string, role?: string) => {
     setError(null);
-    setIsLoading(true);
     try {
       const res = await fetch('/api/auth/signup', {
         method: 'POST',
@@ -85,8 +81,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       setError(err.message);
       throw err;
-    } finally {
-      setIsLoading(false);
     }
   };
   const logout = () => {

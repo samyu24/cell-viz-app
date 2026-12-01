@@ -409,7 +409,7 @@ def main() -> int:
                     root = wait_visible(driver, By.ID, "experiments-log-root")
                     clear_and_type(root.find_element(By.TAG_NAME, "input"), qry)
                     btn = root.find_element(By.XPATH, f".//button[normalize-space()='{s}']")
-                    driver.execute_script("arguments[0].scrollIntoView({block:'nearest'});", btn)
+                    driver.execute_script("arguments[0].scrollIntoView({block:'center', inline:'center'});", btn)
                     btn.click()
                     if qry == "NoMatchMob999":
                         assert "No Experiments Found" in root.text
@@ -434,12 +434,12 @@ def main() -> int:
                             lambda t=txt: f"Found '{t}'" if t in driver.find_element(By.ID, "experiment-workspace-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
 
         for cycle in range(1, 3):
-            for lbl in ["Overview", "MTT", "Fluorescence", "Reports", "Plate Layout", "Metadata", "Activity"]:
+            for lbl in ["Overview", "MTT Analysis", "Fluorescence Analysis", "Report", "PLATE LAYOUT", "METADATA SHEET", "AUDIT TRAIL"]:
                 def _mob_ws_tab(label=lbl):
                     ws = wait_visible(driver, By.ID, "experiment-workspace-root")
                     btns = ws.find_elements(By.XPATH, f".//button[contains(., '{label}')]")
                     if btns:
-                        driver.execute_script("arguments[0].scrollIntoView({block:'nearest'});", btns[0])
+                        driver.execute_script("arguments[0].scrollIntoView({block:'center', inline:'center'});", btns[0])
                         btns[0].click()
                         return f"Mobile tapped '{label}'"
                     return f"Checked '{label}'"
@@ -447,7 +447,7 @@ def main() -> int:
                 runner.run_case("Mobile Workspace Tabs", f"Cycle {cycle}: Tap workspace '{lbl}'", f"button:{lbl}", "Works on mobile", _mob_ws_tab)
 
         runner.run_case("Mobile Workspace", "Tap SAVE button on mobile workspace", "button:SAVE", "Quick save completes",
-                        lambda: (driver.find_element(By.XPATH, "//*[@id='experiment-workspace-root']//button[contains(., 'SAVE') or contains(., 'SAVED')]").click(), "Saved")[1])
+                        lambda: (driver.find_element(By.XPATH, "//*[@id='experiment-workspace-root']//header//button[contains(., 'SAVE') or contains(., 'SAVED')]").click(), "Saved")[1])
         runner.run_case("Mobile Workspace", "Check horizontal table overflow container on mobile", "#experiment-workspace-root", "Renders cleanly",
                         lambda: f"ws_height={driver.find_element(By.ID, 'experiment-workspace-root').rect['height']}")
         runner.run_case("Mobile Workspace", "Tap back button to exit mobile workspace", "Return to Experiments List", "Sidebar visible",

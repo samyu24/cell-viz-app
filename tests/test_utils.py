@@ -125,6 +125,18 @@ class SuiteRunner:
             for r in self.records:
                 if r.status != "PASS":
                     print(f"  FAIL {r.id} ({r.category} | {r.name}): {r.actual}")
+
+        summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_file:
+            with open(summary_file, "a", encoding="utf-8") as sf:
+                sf.write(f"### {self.suite_name}: {passed}/{len(self.records)} Passed ({failed} Failed)\n")
+                if failed > 0:
+                    sf.write("| ID | Category | Test Name | Error |\n|---|---|---|---|\n")
+                    for r in self.records:
+                        if r.status != "PASS":
+                            err = r.actual.replace("\n", " ").replace("|", "/")[:200]
+                            sf.write(f"| {r.id} | {r.category} | {r.name} | {err} |\n")
+                sf.write("\n")
         if len(self.records) != self.expected_count:
             print(f"  ERROR: Expected {self.expected_count} test cases, got {len(self.records)}")
             return 1
