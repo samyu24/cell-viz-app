@@ -87,9 +87,12 @@ jobs:
             fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:3000/api/health
+          if ! curl -fsS http://127.0.0.1:3000/api/health; then
+            cat server_phase1.log || true
+            exit 1
+          fi
 
-          appium --allow-insecure=chromedriver_autodownload > appium.log 2>&1 &
+          appium --allow-insecure="*:chromedriver_autodownload" > appium.log 2>&1 &
           APPIUM_PID=$!
           echo "APPIUM_PID=$APPIUM_PID" >> "$GITHUB_ENV"
 
@@ -100,7 +103,10 @@ jobs:
             fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:4723/status
+          if ! curl -fsS http://127.0.0.1:4723/status; then
+            cat appium.log || true
+            exit 1
+          fi
 
       - name: Run 300 Selenium UI Tests
         run: python tests/test_selenium.py
