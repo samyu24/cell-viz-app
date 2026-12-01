@@ -4,6 +4,7 @@ import uuid
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
@@ -37,8 +38,11 @@ def wait_clickable(driver, by, selector, timeout=15):
 
 
 def clear_and_type(el, text):
-    el.clear()
-    el.send_keys(text)
+    el.click()
+    el.send_keys(Keys.CONTROL, "a")
+    el.send_keys(Keys.BACKSPACE)
+    if text:
+        el.send_keys(text)
 
 
 def login_via_ui(driver, email=DEMO_EMAIL, password=DEMO_PASSWORD):
@@ -158,7 +162,7 @@ def main() -> int:
                 email_el = wait_visible(driver, By.ID, "auth-email-input")
                 pw_el = wait_visible(driver, By.ID, "auth-password-input")
                 clear_and_type(email_el, f"user{n}@cellviz.org")
-                pw_el.clear()
+                clear_and_type(pw_el, "")
                 valid = driver.execute_script("return arguments[0].checkValidity();", pw_el)
                 assert valid is False
                 return "Empty password fails required constraint"

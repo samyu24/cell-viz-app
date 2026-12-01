@@ -3,8 +3,9 @@ import platform
 import sys
 import uuid
 from appium import webdriver
-from appium.options.chromium import ChromiumOptions
+from appium.options.common import AppiumOptions
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
@@ -19,11 +20,13 @@ MOBILE_UA = (
 
 
 def create_appium_driver() -> webdriver.Remote:
-    opts = ChromiumOptions()
+    opts = AppiumOptions()
     sys_name = platform.system()
     default_plat = "Windows" if sys_name == "Windows" else ("macOS" if sys_name == "Darwin" else "Linux")
-    opts.platform_name = os.environ.get("APPIUM_PLATFORM", default_plat)
-    opts.automation_name = "Chromium"
+    opts.set_capability("platformName", os.environ.get("APPIUM_PLATFORM", default_plat))
+    opts.set_capability("appium:automationName", "Chromium")
+    opts.set_capability("browserName", "chrome")
+    opts.set_capability("appium:autodownloadEnabled", True)
 
     chrome_opts = {
         "args": [
@@ -40,10 +43,6 @@ def create_appium_driver() -> webdriver.Remote:
     }
     opts.set_capability("goog:chromeOptions", chrome_opts)
 
-    chromedriver_path = os.environ.get("CHROMEDRIVER_PATH")
-    if chromedriver_path:
-        opts.set_capability("appium:chromedriverExecutable", chromedriver_path)
-
     driver = webdriver.Remote(APPIUM_URL, options=opts)
     driver.implicitly_wait(2)
     return driver
@@ -58,8 +57,11 @@ def wait_clickable(driver, by, selector, timeout=15):
 
 
 def clear_and_type(el, text):
-    el.clear()
-    el.send_keys(text)
+    el.click()
+    el.send_keys(Keys.CONTROL, "a")
+    el.send_keys(Keys.BACKSPACE)
+    if text:
+        el.send_keys(text)
 
 
 def login_mobile(driver, email=DEMO_EMAIL, password=DEMO_PASSWORD):

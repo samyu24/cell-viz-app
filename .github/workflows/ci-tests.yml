@@ -114,7 +114,7 @@ jobs:
 
       - name: Run 300 Appium Mobile Web Tests
         continue-on-error: true
-        run: python tests/test_appium.py
+        run: python tests/test_appium.py || (cat appium.log || true; exit 1)
 
       - name: Run 300 Vulnerability & Security Tests
         continue-on-error: true
