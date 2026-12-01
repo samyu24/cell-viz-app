@@ -1,0 +1,5 @@
+selenium>=4.25.0
+Appium-Python-Client>=4.2.0
+requests>=2.32.0
+openpyxl>=3.1.5
+PyJWT>=2.9.0

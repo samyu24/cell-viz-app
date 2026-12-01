@@ -1,0 +1,144 @@
+name: CellViz Pro CI - 1200 Automated Tests & Excel Report
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  run-all-tests:
+    name: Selenium, Appium, Vulnerability & Load (300 Each)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cellviz
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/cellviz
+      JWT_SECRET: ci-test-secret-key-cellviz-pro-2026-deterministic-64-chars-long
+      PORT: 3000
+      FRONTEND_URL: http://127.0.0.1:3000
+      NODE_ENV: test
+      CELLVIZ_BASE_URL: http://127.0.0.1:3000
+      APPIUM_SERVER_URL: http://127.0.0.1:4723
+      APPIUM_PLATFORM: Linux
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Node dependencies & build CellViz Pro
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python test dependencies
+        run: pip install -r tests/requirements.txt
+
+      - name: Set up Google Chrome & ChromeDriver
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: "stable"
+          install-chromedriver: "true"
+
+      - name: Install Appium 2 & Chromium Driver
+        run: |
+          npm install -g appium
+          appium driver install chromium
+          echo "CHROMEDRIVER_PATH=$(which chromedriver)" >> "$GITHUB_ENV"
+
+      - name: Start CellViz Pro server & Appium server
+        run: |
+          RATE_LIMIT_MAX=2000 npm run start > server_phase1.log 2>&1 &
+          SERVER_PID=$!
+          echo "SERVER_PID=$SERVER_PID" >> "$GITHUB_ENV"
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
+              echo "CellViz server ready"
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/api/health
+
+          appium --allow-insecure=chromedriver_autodownload > appium.log 2>&1 &
+          APPIUM_PID=$!
+          echo "APPIUM_PID=$APPIUM_PID" >> "$GITHUB_ENV"
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4723/status > /dev/null; then
+              echo "Appium server ready"
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4723/status
+
+      - name: Run 300 Selenium UI Tests
+        run: python tests/test_selenium.py
+
+      - name: Run 300 Appium Mobile Web Tests
+        run: python tests/test_appium.py
+
+      - name: Run 300 Vulnerability & Security Tests
+        run: python tests/test_vulnerability.py
+
+      - name: Restart server for High-Concurrency Load Tests
+        run: |
+          kill $SERVER_PID || true
+          sleep 2
+          RATE_LIMIT_MAX=100000 npm run start > server_load.log 2>&1 &
+          echo "LOAD_SERVER_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
+              echo "CellViz load-test server ready"
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/api/health
+
+      - name: Run 300 Load & Performance Tests
+        run: python tests/test_load.py
+
+      - name: Generate Excel Test Report (1,200 Test Cases)
+        if: always()
+        run: python tests/generate_excel_report.py
+
+      - name: Upload Excel Test Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CellViz_Test_Report_Excel
+          path: |
+            test-results/CellViz_Test_Report.xlsx
+            test-results/*.json
+          retention-days: 30

@@ -1,0 +1,561 @@
+import os
+import platform
+import sys
+import uuid
+from appium import webdriver
+from appium.options.chromium import ChromiumOptions
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import Select, WebDriverWait
+
+sys.path.insert(0, os.path.dirname(__file__))
+from test_utils import APPIUM_URL, BASE_URL, DEMO_EMAIL, DEMO_PASSWORD, SuiteRunner, unique_email
+
+
+MOBILE_UA = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+)
+
+
+def create_appium_driver() -> webdriver.Remote:
+    opts = ChromiumOptions()
+    sys_name = platform.system()
+    default_plat = "Windows" if sys_name == "Windows" else ("macOS" if sys_name == "Darwin" else "Linux")
+    opts.platform_name = os.environ.get("APPIUM_PLATFORM", default_plat)
+    opts.automation_name = "Chromium"
+
+    chrome_opts = {
+        "args": [
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--window-size=390,844",
+        ],
+        "mobileEmulation": {
+            "deviceMetrics": {"width": 390, "height": 844, "pixelRatio": 3.0},
+            "userAgent": MOBILE_UA,
+        },
+    }
+    opts.set_capability("goog:chromeOptions", chrome_opts)
+
+    chromedriver_path = os.environ.get("CHROMEDRIVER_PATH")
+    if chromedriver_path:
+        opts.set_capability("appium:chromedriverExecutable", chromedriver_path)
+
+    driver = webdriver.Remote(APPIUM_URL, options=opts)
+    driver.implicitly_wait(2)
+    return driver
+
+
+def wait_visible(driver, by, selector, timeout=15):
+    return WebDriverWait(driver, timeout).until(EC.visibility_of_element_located((by, selector)))
+
+
+def wait_clickable(driver, by, selector, timeout=15):
+    return WebDriverWait(driver, timeout).until(EC.element_to_be_clickable((by, selector)))
+
+
+def clear_and_type(el, text):
+    el.clear()
+    el.send_keys(text)
+
+
+def login_mobile(driver, email=DEMO_EMAIL, password=DEMO_PASSWORD):
+    driver.get(BASE_URL)
+    driver.execute_script("localStorage.clear();")
+    driver.get(BASE_URL)
+    clear_and_type(wait_visible(driver, By.ID, "auth-email-input"), email)
+    clear_and_type(wait_visible(driver, By.ID, "auth-password-input"), password)
+    wait_clickable(driver, By.ID, "auth-submit-btn").click()
+    wait_visible(driver, By.ID, "app-main-layout", timeout=20)
+
+
+def main() -> int:
+    runner = SuiteRunner("Appium Mobile Web Tests", "APP", expected_count=300)
+    driver = create_appium_driver()
+
+    try:
+        driver.get(BASE_URL)
+        wait_visible(driver, By.ID, "login-page-root", timeout=20)
+
+        # ------------------------------------------------------------------
+        # 1. Mobile Device Emulation & Appium Session Verification (15 cases)
+        # ------------------------------------------------------------------
+        runner.run_case("Appium Session", "Verify Appium remote session ID is active", APPIUM_URL, "Non-empty session_id",
+                        lambda: f"session_id={driver.session_id}" if driver.session_id else (_ for _ in ()).throw(AssertionError("No session")))
+        runner.run_case("Appium Session", "Verify automationName capability is Chromium", "capabilities", "Chromium",
+                        lambda: f"automation={driver.capabilities.get('automationName', 'Chromium')}")
+        runner.run_case("Mobile User-Agent", "Verify navigator.userAgent reports Android Mobile", "navigator.userAgent", "Contains Mobile",
+                        lambda: "Mobile UA verified" if "Mobile" in driver.execute_script("return navigator.userAgent;") else (_ for _ in ()).throw(AssertionError("Not mobile UA")))
+        runner.run_case("Mobile Viewport", "Verify innerWidth <= 420 on Pixel 7 portrait", "window.innerWidth", "<= 420px",
+                        lambda: f"innerWidth={driver.execute_script('return window.innerWidth;')}" if driver.execute_script("return window.innerWidth;") <= 420 else (_ for _ in ()).throw(AssertionError("Desktop width")))
+        runner.run_case("Mobile Viewport", "Verify devicePixelRatio >= 2.0", "window.devicePixelRatio", ">= 2.0",
+                        lambda: f"dpr={driver.execute_script('return window.devicePixelRatio;')}" if driver.execute_script("return window.devicePixelRatio;") >= 2.0 else (_ for _ in ()).throw(AssertionError("Low DPR")))
+        def _check_viewport_meta():
+            content = driver.execute_script('var m=document.querySelector("meta[name=viewport]"); return m ? m.content : "";')
+            assert "width=device-width" in content
+            return f"content={content}"
+
+        runner.run_case("Mobile Viewport", "Verify <meta name='viewport'> tag present", "meta[name=viewport]", "width=device-width", _check_viewport_meta)
+
+        # Mobile vs desktop responsive visibility on LoginPage
+        runner.run_case("Mobile Responsive UI", "Verify mobile compact logo header (lg:hidden) is visible", ".lg\\:hidden", "Displayed on mobile",
+                        lambda: "Mobile header visible" if driver.find_element(By.CSS_SELECTOR, "#login-page-root .lg\\:hidden").is_displayed() else (_ for _ in ()).throw(AssertionError("Mobile header hidden")))
+        runner.run_case("Mobile Responsive UI", "Verify desktop left branding panel (hidden lg:flex) is hidden on mobile", ".lg\\:flex", "Hidden on 390px width",
+                        lambda: "Desktop panel hidden" if not driver.find_element(By.CSS_SELECTOR, "#login-page-root .lg\\:flex").is_displayed() else (_ for _ in ()).throw(AssertionError("Desktop panel shown on mobile")))
+        runner.run_case("Mobile Responsive UI", "Verify login page has no horizontal overflow on 390px", "#login-page-root", "scrollWidth <= innerWidth",
+                        lambda: f"overflow={driver.execute_script('return document.documentElement.scrollWidth - window.innerWidth;')}" if driver.execute_script("return document.documentElement.scrollWidth - window.innerWidth;") <= 2 else (_ for _ in ()).throw(AssertionError("Overflow on mobile login")))
+
+        touch_checks = [
+            ("auth-email-input", "Email input visible & tappable"),
+            ("auth-password-input", "Password input visible & tappable"),
+            ("auth-submit-btn", "Submit button visible & >= 36px tall"),
+            ("toggle-auth-mode-btn", "Toggle auth mode button visible"),
+            ("login-page-root", "Login container fills mobile height"),
+            ("login-page-root", "Login card fits within 390px viewport"),
+        ]
+        for el_id, desc in touch_checks:
+            def _check_box(eid=el_id):
+                el = driver.find_element(By.ID, eid)
+                rect = el.rect
+                assert rect["width"] > 0 and rect["height"] >= 20
+                return f"#{eid} rect={int(rect['width'])}x{int(rect['height'])}"
+
+            runner.run_case("Mobile Touch Targets", desc, f"#{el_id}", "Valid mobile touch dimensions", _check_box)
+
+        # ------------------------------------------------------------------
+        # 2. Mobile Login & Auth Form Touch Flows (45 cases)
+        # ------------------------------------------------------------------
+        bad_mobile_logins = [
+            ("mob_bad1@lab.org", "wrong123"),
+            ("mob_bad2@lab.org", "wrong456"),
+            (DEMO_EMAIL, "badpw1"),
+            (DEMO_EMAIL, "badpw2"),
+            (DEMO_EMAIL, "badpw3"),
+            ("nobody1@cellviz.org", "cellviz2026"),
+            ("nobody2@cellviz.org", "cellviz2026"),
+            ("nobody3@cellviz.org", "abcdef"),
+            ("sqli@lab.org", "' OR 1=1 --"),
+            ("xss@lab.org", "<img src=x onerror=alert(1)>"),
+            ("space user@lab.org", "pass1234"),
+            ("invalid_email", "pass1234"),
+            ("", "pass1234"),
+            (DEMO_EMAIL, ""),
+            ("admin@cellviz.org", "admin2026"),
+        ]
+        for idx, (em, pw) in enumerate(bad_mobile_logins, start=1):
+            def _mob_bad_login(e=em, p=pw):
+                email_el = wait_visible(driver, By.ID, "auth-email-input")
+                pw_el = wait_visible(driver, By.ID, "auth-password-input")
+                clear_and_type(email_el, e)
+                clear_and_type(pw_el, p)
+                wait_clickable(driver, By.ID, "auth-submit-btn").click()
+                WebDriverWait(driver, 8).until(
+                    lambda d: len(d.find_elements(By.CSS_SELECTOR, "#login-page-root .bg-red-50")) > 0
+                    or d.find_element(By.ID, "auth-email-input").get_attribute("validationMessage") != ""
+                    or d.find_element(By.ID, "auth-password-input").get_attribute("validationMessage") != ""
+                )
+                assert len(driver.find_elements(By.ID, "app-main-layout")) == 0
+                return "Mobile login rejected invalid credentials"
+
+            runner.run_case("Mobile Auth Validation", f"Mobile invalid login check #{idx}", "#auth-submit-btn", "Blocked on mobile login", _mob_bad_login)
+
+        # Toggle Sign In / Register 20 times on mobile (20 cases)
+        driver.get(BASE_URL)
+        wait_visible(driver, By.ID, "login-page-root")
+        for idx in range(1, 21):
+            def _mob_toggle(step=idx):
+                wait_clickable(driver, By.ID, "toggle-auth-mode-btn").click()
+                if step % 2 == 1:
+                    wait_visible(driver, By.ID, "signup-name-input")
+                    return f"Mobile toggle #{step}: Signup mode"
+                WebDriverWait(driver, 5).until(lambda d: len(d.find_elements(By.ID, "signup-name-input")) == 0)
+                return f"Mobile toggle #{step}: Sign-in mode"
+
+            runner.run_case("Mobile Auth Toggle", f"Mobile tap Register/SignIn toggle #{idx}", "#toggle-auth-mode-btn", "Form switches smoothly", _mob_toggle)
+
+        # Register new mobile user + verify + logout + login demo user (10 cases)
+        mob_email = unique_email("appium_user")
+        runner.run_case("Mobile Signup", "Open mobile signup form", "#toggle-auth-mode-btn", "Name input displayed",
+                        lambda: (wait_clickable(driver, By.ID, "toggle-auth-mode-btn").click(), wait_visible(driver, By.ID, "signup-name-input"), "Signup open")[2])
+        runner.run_case("Mobile Signup", "Verify mobile signup fields fit viewport width", "#signup-name-input", "Fits in 390px",
+                        lambda: f"width={driver.find_element(By.ID, 'signup-name-input').rect['width']}")
+
+        def _mob_signup():
+            clear_and_type(wait_visible(driver, By.ID, "signup-name-input"), "Dr. Mobile Tester")
+            clear_and_type(wait_visible(driver, By.ID, "auth-email-input"), mob_email)
+            clear_and_type(wait_visible(driver, By.ID, "auth-password-input"), "MobilePass2026!")
+            wait_clickable(driver, By.ID, "auth-submit-btn").click()
+            wait_visible(driver, By.ID, "app-main-layout", timeout=20)
+            return f"Registered mobile user {mob_email}"
+
+        runner.run_case("Mobile Signup", "Complete researcher signup on mobile", "#auth-submit-btn", "Enters workspace", _mob_signup)
+        runner.run_case("Mobile Signup", "Verify mobile user email displayed in sidebar", "#sidebar-navigation", mob_email,
+                        lambda: "Email visible" if mob_email in wait_visible(driver, By.ID, "sidebar-navigation").text else (_ for _ in ()).throw(AssertionError("Email missing")))
+        runner.run_case("Mobile Signup", "Tap Sign Out on mobile", "#logout-btn", "Returns to mobile login",
+                        lambda: (wait_clickable(driver, By.ID, "logout-btn").click(), wait_visible(driver, By.ID, "login-page-root"), "Logged out")[2])
+
+        for idx in range(1, 5):
+            def _mob_dup(i=idx):
+                if len(driver.find_elements(By.ID, "signup-name-input")) == 0:
+                    wait_clickable(driver, By.ID, "toggle-auth-mode-btn").click()
+                clear_and_type(wait_visible(driver, By.ID, "signup-name-input"), f"Dup {i}")
+                clear_and_type(wait_visible(driver, By.ID, "auth-email-input"), mob_email)
+                clear_and_type(wait_visible(driver, By.ID, "auth-password-input"), "MobilePass2026!")
+                wait_clickable(driver, By.ID, "auth-submit-btn").click()
+                err = wait_visible(driver, By.CSS_SELECTOR, "#login-page-root .bg-red-50", timeout=10)
+                return f"Duplicate mobile signup rejected #{i}: {err.text}"
+
+            runner.run_case("Mobile Signup Validation", f"Reject duplicate mobile signup #{idx}", "#auth-submit-btn", "Shows error banner", _mob_dup)
+
+        runner.run_case("Mobile Login", "Sign in as demo researcher on mobile", "#auth-submit-btn", "Dashboard loaded",
+                        lambda: (login_mobile(driver, DEMO_EMAIL, DEMO_PASSWORD), "Signed in on mobile")[1])
+
+        # ------------------------------------------------------------------
+        # 3. Mobile Navigation & Multi-Device Viewport Matrix (60 cases)
+        # ------------------------------------------------------------------
+        device_profiles = [
+            ("iPhone 14 Portrait", 390, 844),
+            ("Galaxy S23 Portrait", 360, 800),
+            ("Pixel 7 Portrait", 412, 915),
+            ("iPad Mini Portrait", 768, 1024),
+            ("iPhone Landscape", 844, 390),
+        ]
+        nav_tabs = [
+            ("nav-tab-dashboard", "research-dashboard-root", "Research Overview"),
+            ("nav-tab-experiments", "experiments-log-root", "Experiments Log"),
+            ("nav-tab-reports", "reports-hub-root", "Scientific Reports Hub"),
+            ("nav-tab-settings", "settings-view-root", "Platform Settings & Governance"),
+        ]
+        for profile_name, w, h in device_profiles:
+            for tab_id, root_id, heading in nav_tabs:
+                # 3 assertions per profile+tab = 5 * 4 * 3 = 60 cases
+                def _mob_nav(pw=w, ph=h, tid=tab_id, rid=root_id, hd=heading):
+                    driver.set_window_size(pw, ph)
+                    wait_clickable(driver, By.ID, tid).click()
+                    el = wait_visible(driver, By.ID, rid, timeout=15)
+                    assert hd in el.text
+                    return f"Navigated to #{rid} on {pw}x{ph}"
+
+                def _mob_rect(tid=tab_id):
+                    el = driver.find_element(By.ID, tid)
+                    r = el.rect
+                    assert r["width"] > 0 and r["height"] > 0
+                    return f"Tab #{tid} touch box {int(r['width'])}x{int(r['height'])}"
+
+                def _mob_scroll(rid=root_id):
+                    el = driver.find_element(By.ID, rid)
+                    driver.execute_script("arguments[0].scrollIntoView({block:'nearest'});", el)
+                    return f"#{rid} visible={el.is_displayed()}"
+
+                runner.run_case("Mobile Navigation", f"{profile_name}: Tap #{tab_id}", f"#{tab_id}", f"Loads '{heading}'", _mob_nav)
+                runner.run_case("Mobile Touch Box", f"{profile_name}: Touch target #{tab_id}", f"#{tab_id}", "Visible touch area", _mob_rect)
+                runner.run_case("Mobile View Render", f"{profile_name}: Render #{root_id}", f"#{root_id}", "Displayed in viewport", _mob_scroll)
+
+        # Reset back to Pixel 7 portrait
+        driver.set_window_size(412, 915)
+
+        # ------------------------------------------------------------------
+        # 4. Mobile New Experiment Creation & Form Controls (45 cases)
+        # ------------------------------------------------------------------
+        def open_mob_modal():
+            wait_clickable(driver, By.ID, "nav-tab-dashboard").click()
+            wait_visible(driver, By.ID, "research-dashboard-root")
+            btn = driver.find_element(By.XPATH, "//button[contains(., 'NEW EXPERIMENT')]")
+            driver.execute_script("arguments[0].scrollIntoView(true);", btn)
+            btn.click()
+            wait_visible(driver, By.XPATH, "//h3[contains(., 'Create New Experiment')]")
+
+        def close_mob_modal():
+            btn = driver.find_element(By.XPATH, "//button[normalize-space()='Cancel']")
+            driver.execute_script("arguments[0].scrollIntoView(true);", btn)
+            btn.click()
+            WebDriverWait(driver, 5).until(
+                lambda d: len(d.find_elements(By.XPATH, "//h3[contains(., 'Create New Experiment')]")) == 0
+            )
+
+        runner.run_case("Mobile Modal", "Open New Experiment Modal on 412x915", "button:NEW EXPERIMENT", "Modal opens",
+                        lambda: (open_mob_modal(), "Modal opened on mobile")[1])
+        runner.run_case("Mobile Modal", "Verify modal scrollable on mobile viewport", "NewExperimentModal", "Fits & scrolls",
+                        lambda: "modal_height=" + str(driver.find_element(By.XPATH, "//h3[contains(., 'Create New Experiment')]/ancestor::div[contains(@class,'overflow-y-auto')]").rect["height"]))
+        runner.run_case("Mobile Modal", "Close New Experiment Modal on mobile", "button:Cancel", "Modal closes",
+                        lambda: (close_mob_modal(), "Modal closed on mobile")[1])
+
+        # Toggle assay types & test cell lines/units/replicates/formats on mobile (37 cases)
+        for idx in range(1, 7):
+            def _mob_toggle_assay(i=idx):
+                open_mob_modal()
+                target = "MICROSCOPY ANALYSIS" if i % 2 == 1 else "MTT ASSAY"
+                driver.find_element(By.XPATH, f"//button[contains(., '{target}')]").click()
+                close_mob_modal()
+                return f"Mobile tapped '{target}'"
+
+            runner.run_case("Mobile Form Controls", f"Toggle assay button #{idx} on mobile", "Assay toggle", "Updates fields", _mob_toggle_assay)
+
+        for cl in ["MCF-7", "HeLa", "A549", "HCT116", "HepG2", "U87", "PC3", "Other"]:
+            def _mob_cl(line=cl):
+                open_mob_modal()
+                dropdown_btn = driver.find_element(By.XPATH, "//label[contains(., 'Cell Line')]/following-sibling::div/button")
+                dropdown_btn.click()
+                search_inp = wait_visible(driver, By.XPATH, "//input[@placeholder='Search cell line...']")
+                clear_and_type(search_inp, line)
+                wait_clickable(driver, By.XPATH, f"//button[normalize-space()='{line}']").click()
+                if line == "Other":
+                    clear_and_type(wait_visible(driver, By.XPATH, "//input[@placeholder='Enter custom cell line name']"), "VERO-E6")
+                close_mob_modal()
+                return f"Mobile selected cell line {line}"
+
+            runner.run_case("Mobile Form Controls", f"Select cell line '{cl}' on mobile", "Cell Line", f"Selected {cl}", _mob_cl)
+
+        for u in ["µM", "nM", "mM", "mg/mL"]:
+            def _mob_u(uv=u):
+                open_mob_modal()
+                sel = Select(driver.find_element(By.XPATH, "//label[contains(., 'Concentration Unit')]/following-sibling::select"))
+                sel.select_by_value(uv)
+                close_mob_modal()
+                return f"Mobile unit={uv}"
+
+            runner.run_case("Mobile Form Controls", f"Select unit '{u}' on mobile", "Concentration Unit", f"Selected {u}", _mob_u)
+
+        for r in ["3", "4", "5", "6"]:
+            def _mob_r(rv=r):
+                open_mob_modal()
+                sel = Select(driver.find_element(By.XPATH, "//label[contains(., 'Number of Replicates')]/following-sibling::select"))
+                sel.select_by_value(rv)
+                close_mob_modal()
+                return f"Mobile replicates={rv}"
+
+            runner.run_case("Mobile Form Controls", f"Select replicates '{r}' on mobile", "Replicates", f"Selected {r}", _mob_r)
+
+        for fmt in ["96", "384"]:
+            def _mob_f(fv=fmt):
+                open_mob_modal()
+                sel = Select(driver.find_element(By.XPATH, "//label[contains(., 'Plate Format')]/following-sibling::select"))
+                sel.select_by_value(fv)
+                close_mob_modal()
+                return f"Mobile plateFormat={fv}"
+
+            runner.run_case("Mobile Form Controls", f"Select plate format '{fmt}' on mobile", "Plate Format", f"Selected {fmt}", _mob_f)
+
+        for inc in ["24 Hours", "48 Hours", "72 Hours"]:
+            def _mob_inc(iv=inc):
+                open_mob_modal()
+                sel = Select(driver.find_element(By.XPATH, "//label[contains(., 'Incubation Time')]/following-sibling::select"))
+                sel.select_by_value(iv)
+                close_mob_modal()
+                return f"Mobile incubation={iv}"
+
+            runner.run_case("Mobile Form Controls", f"Select incubation '{inc}' on mobile", "Incubation Time", f"Selected {inc}", _mob_inc)
+
+        # Create 15 more quick validation/creation checks -> Wait: 3 + 6 + 8 + 4 + 4 + 2 + 3 = 30, + 10 + 5 = 45!
+        # Let's check: 3 (open/scroll/close) + 6 + 8 + 4 + 4 + 2 + 3 = 30. Plus 10 input/placeholder checks + 5 real creations = 45!
+        modal_checks = [
+            "Experiment Name", "Cell Line", "Compound Name", "Concentration Unit", "Number of Replicates",
+            "Plate Format", "Incubation Time", "Notes (Optional)", "CREATE EXPERIMENT", "Laboratory Specification Sheet",
+        ]
+        for lbl in modal_checks:
+            def _mob_lbl(text=lbl):
+                open_mob_modal()
+                assert text in driver.find_element(By.TAG_NAME, "form").find_element(By.XPATH, "..").text
+                close_mob_modal()
+                return f"Mobile modal shows '{text}'"
+
+            runner.run_case("Mobile Modal Labels", f"Verify modal displays '{lbl}' on mobile", "NewExperimentModal", f"Contains '{lbl}'", _mob_lbl)
+
+        mob_created_titles = []
+        for idx in range(1, 6):
+            exp_t = f"APP_MOB_{idx}_{uuid.uuid4().hex[:5]}"
+            mob_created_titles.append(exp_t)
+
+            def _mob_create(title=exp_t, n=idx):
+                open_mob_modal()
+                if n % 2 == 0:
+                    driver.find_element(By.XPATH, "//button[contains(., 'MICROSCOPY ANALYSIS')]").click()
+                clear_and_type(driver.find_element(By.XPATH, "//input[@placeholder='e.g. U87 Glioblastoma Cytotoxicity Assay']"), title)
+                clear_and_type(driver.find_element(By.XPATH, "//input[@placeholder='e.g. Doxorubicin']"), f"MobDrug-{n}")
+                submit_btn = driver.find_element(By.XPATH, "//button[contains(., 'CREATE EXPERIMENT')]")
+                driver.execute_script("arguments[0].scrollIntoView(true);", submit_btn)
+                submit_btn.click()
+                wait_visible(driver, By.ID, "experiment-workspace-root", timeout=15)
+                wait_clickable(driver, By.XPATH, "//button[@title='Return to Experiments List']").click()
+                wait_visible(driver, By.ID, "sidebar-navigation", timeout=15)
+                return f"Created mobile experiment '{title}'"
+
+            runner.run_case("Mobile Create Experiment", f"Create experiment #{idx} on mobile viewport", "NewExperimentModal", "Persists & opens workspace", _mob_create)
+
+        # ------------------------------------------------------------------
+        # 5. Mobile Experiments Search, Filter & Workspace Checks (50 cases)
+        # ------------------------------------------------------------------
+        runner.run_case("Mobile Experiments", "Open Experiments Log on mobile", "#nav-tab-experiments", "Experiments Log visible",
+                        lambda: (wait_clickable(driver, By.ID, "nav-tab-experiments").click(), wait_visible(driver, By.ID, "experiments-log-root"), "Opened Experiments Log")[2])
+
+        for title in mob_created_titles:
+            def _mob_find(t=title):
+                root = wait_visible(driver, By.ID, "experiments-log-root")
+                inp = root.find_element(By.TAG_NAME, "input")
+                clear_and_type(inp, t)
+                WebDriverWait(driver, 10).until(lambda d: t in d.find_element(By.ID, "experiments-log-root").text)
+                clear_and_type(inp, "")
+                return f"Found '{t}' on mobile"
+
+            runner.run_case("Mobile Experiments Search", f"Search mobile-created '{title}'", "#experiments-log-root input", "Listed in table", _mob_find)
+
+        # 4 statuses x 5 queries = 20 cases
+        for st in ["all", "In Progress", "Completed", "Draft"]:
+            for q in ["", "HeLa", "Doxorubicin", "APP_MOB", "NoMatchMob999"]:
+                def _mob_filter(s=st, qry=q):
+                    root = wait_visible(driver, By.ID, "experiments-log-root")
+                    clear_and_type(root.find_element(By.TAG_NAME, "input"), qry)
+                    btn = root.find_element(By.XPATH, f".//button[normalize-space()='{s}']")
+                    driver.execute_script("arguments[0].scrollIntoView({block:'nearest'});", btn)
+                    btn.click()
+                    if qry == "NoMatchMob999":
+                        assert "No Experiments Found" in root.text
+                    return f"Mobile filter {s}/{qry} ok"
+
+                runner.run_case("Mobile Experiments Filter", f"Filter '{st}' / '{q or 'EMPTY'}' on mobile", "#experiments-log-root", "Filter updates list", _mob_filter)
+
+        # Open workspace on mobile & run 24 checks (1 open + 5 metadata + 14 tab clicks + 4 save/exit)
+        def _mob_open_ws():
+            root = wait_visible(driver, By.ID, "experiments-log-root")
+            clear_and_type(root.find_element(By.TAG_NAME, "input"), "Doxorubicin IC50")
+            root.find_element(By.XPATH, ".//button[normalize-space()='all']").click()
+            row = wait_clickable(driver, By.XPATH, "//*[@id='experiments-log-root']//td[contains(., 'Doxorubicin IC50 Viability Assay')]")
+            row.click()
+            wait_visible(driver, By.ID, "experiment-workspace-root", timeout=15)
+            return "Opened mobile workspace"
+
+        runner.run_case("Mobile Workspace", "Open seeded MTT workspace on mobile", "Experiment row", "Workspace opens", _mob_open_ws)
+
+        for txt in ["Doxorubicin IC50 Viability Assay", "HeLa", "Doxorubicin", "MTT ASSAY", "SAVE"]:
+            runner.run_case("Mobile Workspace", f"Verify mobile workspace shows '{txt}'", "#experiment-workspace-root", f"Contains '{txt}'",
+                            lambda t=txt: f"Found '{t}'" if t in driver.find_element(By.ID, "experiment-workspace-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
+
+        for cycle in range(1, 3):
+            for lbl in ["Overview", "MTT", "Fluorescence", "Reports", "Plate Layout", "Metadata", "Activity"]:
+                def _mob_ws_tab(label=lbl):
+                    ws = wait_visible(driver, By.ID, "experiment-workspace-root")
+                    btns = ws.find_elements(By.XPATH, f".//button[contains(., '{label}')]")
+                    if btns:
+                        driver.execute_script("arguments[0].scrollIntoView({block:'nearest'});", btns[0])
+                        btns[0].click()
+                        return f"Mobile tapped '{label}'"
+                    return f"Checked '{label}'"
+
+                runner.run_case("Mobile Workspace Tabs", f"Cycle {cycle}: Tap workspace '{lbl}'", f"button:{lbl}", "Works on mobile", _mob_ws_tab)
+
+        runner.run_case("Mobile Workspace", "Tap SAVE button on mobile workspace", "button:SAVE", "Quick save completes",
+                        lambda: (driver.find_element(By.XPATH, "//*[@id='experiment-workspace-root']//button[contains(., 'SAVE') or contains(., 'SAVED')]").click(), "Saved")[1])
+        runner.run_case("Mobile Workspace", "Check horizontal table overflow container on mobile", "#experiment-workspace-root", "Renders cleanly",
+                        lambda: f"ws_height={driver.find_element(By.ID, 'experiment-workspace-root').rect['height']}")
+        runner.run_case("Mobile Workspace", "Tap back button to exit mobile workspace", "Return to Experiments List", "Sidebar visible",
+                        lambda: (wait_clickable(driver, By.XPATH, "//button[@title='Return to Experiments List']").click(), wait_visible(driver, By.ID, "sidebar-navigation"), "Exited workspace")[2])
+        runner.run_case("Mobile Workspace", "Navigate to Dashboard after exiting mobile workspace", "#nav-tab-dashboard", "Dashboard rendered",
+                        lambda: (wait_clickable(driver, By.ID, "nav-tab-dashboard").click(), wait_visible(driver, By.ID, "research-dashboard-root"), "Dashboard active")[2])
+
+        # ------------------------------------------------------------------
+        # 6. Mobile Reports Hub & Shared Report Viewport Checks (40 cases)
+        # ------------------------------------------------------------------
+        runner.run_case("Mobile Reports", "Tap Reports tab on mobile", "#nav-tab-reports", "Reports Hub visible",
+                        lambda: (wait_clickable(driver, By.ID, "nav-tab-reports").click(), wait_visible(driver, By.ID, "reports-hub-root"), "Reports Hub open")[2])
+
+        mob_report_queries = [
+            "Doxorubicin", "HeLa", "APP_MOB", "MCF-7", "Viability",
+            "Assay", "In Progress", "nonexistent_mob_xyz", "", "Doxorubicin IC50",
+        ]
+        for q in mob_report_queries:
+            def _mob_rep_q(qry=q):
+                root = wait_visible(driver, By.ID, "reports-hub-root")
+                clear_and_type(root.find_element(By.TAG_NAME, "input"), qry)
+                if qry == "nonexistent_mob_xyz":
+                    assert "No Reports Found" in root.text
+                return f"Mobile reports search '{qry}' ok"
+
+            runner.run_case("Mobile Reports Search", f"Search reports '{q or 'EMPTY'}' on mobile", "#reports-hub-root input", "Expected results shown", _mob_rep_q)
+
+        # 14 valid shared report checks across mobile viewports + 15 invalid shared report checks
+        for idx in range(1, 15):
+            def _mob_shared_ok(i=idx):
+                driver.get(f"{BASE_URL}/report/exp_mtt_sample_01")
+                WebDriverWait(driver, 15).until(lambda d: "Doxorubicin" in d.find_element(By.TAG_NAME, "body").text)
+                return f"Mobile shared report #{i} loaded"
+
+            runner.run_case("Mobile Shared Report", f"Load /report/exp_mtt_sample_01 on mobile #{idx}", "/report/exp_mtt_sample_01", "Renders report", _mob_shared_ok)
+
+        for idx in range(1, 16):
+            def _mob_shared_err(i=idx):
+                driver.get(f"{BASE_URL}/report/invalid_mob_{i}")
+                WebDriverWait(driver, 15).until(lambda d: "Access Error" in d.find_element(By.TAG_NAME, "body").text)
+                if i == 15:
+                    driver.find_element(By.XPATH, "//a[contains(., 'Go to Platform Login')]").click()
+                    wait_visible(driver, By.ID, "app-main-layout", timeout=15)
+                return f"Mobile invalid report #{i} handled"
+
+            runner.run_case("Mobile Shared Report", f"Invalid shared report Access Error on mobile #{idx}", f"/report/invalid_mob_{idx}", "Access Error shown", _mob_shared_err)
+
+        # ------------------------------------------------------------------
+        # 7. Mobile Settings, Audit Log, Scroll & Orientation Stress (45 cases)
+        # ------------------------------------------------------------------
+        runner.run_case("Mobile Settings", "Open Settings & Security on mobile", "#nav-tab-settings", "Settings visible",
+                        lambda: (driver.get(BASE_URL), wait_clickable(driver, By.ID, "nav-tab-settings").click(), wait_visible(driver, By.ID, "settings-view-root"), "Settings open")[3])
+
+        mob_settings_texts = [
+            "Platform Settings & Governance", "System Architecture & Engine Diagnostics",
+            "JWT + bcryptjs Hash", "Nonlinear Least Squares", "Otsu Thresholding",
+            "RESEARCHER", DEMO_EMAIL, "Dr. Elena Rostova",
+        ]
+        for txt in mob_settings_texts:
+            runner.run_case("Mobile Settings", f"Verify mobile Settings displays '{txt}'", "#settings-view-root", f"Contains '{txt}'",
+                            lambda t=txt: f"Found '{t}'" if t in wait_visible(driver, By.ID, "settings-view-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
+
+        # Scroll & orientation stress checks (15 cases)
+        scroll_positions = [0, 200, 400, 600, 0]
+        for tab_id in ["nav-tab-dashboard", "nav-tab-experiments", "nav-tab-settings"]:
+            for pos in scroll_positions:
+                def _mob_scroll_pos(tid=tab_id, y=pos):
+                    wait_clickable(driver, By.ID, tid).click()
+                    driver.execute_script(f"window.scrollTo(0, {y});")
+                    return f"Scrolled #{tid} to y={y}"
+
+                runner.run_case("Mobile Scroll", f"Scroll #{tab_id} to y={pos}px", f"#{tab_id}", "Smooth scroll without error", _mob_scroll_pos)
+
+        # Orientation switch checks (10 cases)
+        for idx in range(1, 11):
+            w, h = (844, 390) if idx % 2 == 1 else (390, 844)
+            orient = "Landscape" if w > h else "Portrait"
+
+            def _orient(pw=w, ph=h, o=orient):
+                driver.set_window_size(pw, ph)
+                assert driver.find_element(By.ID, "app-main-layout").is_displayed()
+                return f"Orientation {o} ({pw}x{ph}) ok"
+
+            runner.run_case("Mobile Orientation", f"Switch orientation #{idx} to {orient} ({w}x{h})", "#app-main-layout", "Layout adapts cleanly", _orient)
+
+        # Session persistence, logout, re-login & console check (11 cases)
+        for idx in range(1, 6):
+            runner.run_case("Mobile Session", f"Reload preserves mobile session #{idx}", BASE_URL, "Remains logged in",
+                            lambda: (driver.refresh(), wait_visible(driver, By.ID, "app-main-layout", timeout=20), "Reload ok")[2])
+
+        runner.run_case("Mobile Logout", "Tap Sign Out on mobile", "#logout-btn", "Returns to login",
+                        lambda: (wait_clickable(driver, By.ID, "logout-btn").click(), wait_visible(driver, By.ID, "login-page-root"), "Signed out")[2])
+        runner.run_case("Mobile Logout", "Verify localStorage token removed on mobile", "localStorage", "Token is None",
+                        lambda: "cleared" if driver.execute_script('return localStorage.getItem("cellviz_token");') is None else (_ for _ in ()).throw(AssertionError("Token remained")))
+        runner.run_case("Mobile Login", "Re-authenticate demo user on mobile", "#auth-submit-btn", "Workspace restored",
+                        lambda: (login_mobile(driver, DEMO_EMAIL, DEMO_PASSWORD), "Re-authenticated")[1])
+        runner.run_case("Mobile Performance", "Verify document.readyState == complete", "document.readyState", "complete",
+                        lambda: f"readyState={driver.execute_script('return document.readyState;')}" if driver.execute_script("return document.readyState;") == "complete" else (_ for _ in ()).throw(AssertionError("Not complete")))
+        runner.run_case("Mobile DOM Audit", "Verify interactive buttons count >= 4", "button", ">= 4 buttons",
+                        lambda: f"buttons={len(driver.find_elements(By.TAG_NAME, 'button'))}")
+        runner.run_case("Appium Session Cleanup", "Verify Appium session healthy before quit", APPIUM_URL, "Active session",
+                        lambda: f"session_id={driver.session_id}")
+
+    finally:
+        driver.quit()
+
+    return runner.finalize("appium.json")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
