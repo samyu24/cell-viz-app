@@ -22,11 +22,16 @@ MOBILE_UA = (
 def create_appium_driver() -> webdriver.Remote:
     opts = AppiumOptions()
     sys_name = platform.system()
-    default_plat = "Windows" if sys_name == "Windows" else ("macOS" if sys_name == "Darwin" else "Linux")
-    opts.set_capability("platformName", os.environ.get("APPIUM_PLATFORM", default_plat))
+    default_plat = "Windows" if sys_name == "Windows" else ("macOS" if sys_name == "Darwin" else "linux")
+    opts.set_capability("platformName", os.environ.get("APPIUM_PLATFORM", default_plat).lower())
     opts.set_capability("appium:automationName", "Chromium")
     opts.set_capability("browserName", "chrome")
-    opts.set_capability("appium:autodownloadEnabled", True)
+
+    chromedriver_path = os.environ.get("CHROMEDRIVER_PATH")
+    if chromedriver_path:
+        opts.set_capability("appium:chromedriverExecutable", chromedriver_path)
+    else:
+        opts.set_capability("appium:autodownloadEnabled", True)
 
     chrome_opts = {
         "args": [
@@ -41,6 +46,10 @@ def create_appium_driver() -> webdriver.Remote:
             "userAgent": MOBILE_UA,
         },
     }
+    chrome_bin = os.environ.get("CHROME_BIN")
+    if chrome_bin:
+        chrome_opts["binary"] = chrome_bin
+
     opts.set_capability("goog:chromeOptions", chrome_opts)
 
     driver = webdriver.Remote(APPIUM_URL, options=opts)

@@ -2276,15 +2276,6 @@ async function startServer() {
       fileFilter:
         (_, file, cb) => {
 
-          const allowedMime = [
-            'image/png',
-            'image/jpeg',
-            'image/jpg',
-            'image/tiff',
-            'image/webp',
-            'application/octet-stream'
-          ];
-
           const allowedExt = [
             '.png',
             '.jpg',
@@ -2294,18 +2285,16 @@ async function startServer() {
             '.webp'
           ];
 
+          const rawName = file.originalname || '';
+          if (rawName.includes('..') || rawName.includes('/') || rawName.includes('\\') || rawName.includes('\0')) {
+            cb(null, false);
+            return;
+          }
+
           const ext =
-            path.extname(
-              file.originalname
-            ).toLowerCase();
+            path.extname(rawName).toLowerCase();
 
-          const ok =
-            allowedMime.includes(
-              file.mimetype
-            ) ||
-            allowedExt.includes(ext);
-
-          cb(null, ok);
+          cb(null, allowedExt.includes(ext));
         },
 
       limits: {
@@ -2393,6 +2382,19 @@ async function startServer() {
               'Invalid file type. Only PNG, JPG, JPEG, TIFF, TIF and WEBP are allowed.'
           });
 
+          return;
+        }
+
+        const buf = req.file.buffer;
+        const isPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+        const isJpeg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+        const isTiff = buf.length >= 4 && ((buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) || (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a));
+        const isWebp = buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+
+        if (!isPng && !isJpeg && !isTiff && !isWebp) {
+          res.status(400).json({
+            error: 'Invalid image file signature.'
+          });
           return;
         }
 

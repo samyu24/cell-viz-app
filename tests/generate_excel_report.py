@@ -147,11 +147,15 @@ def main() -> int:
         if not os.path.exists(fpath):
             all_ok = False
             data = {"suite": title, "total": 0, "expected_count": 300, "passed": 0, "failed": 300, "records": []}
+            print(f"[MISSING] {title}: {fpath} not found")
         else:
             with open(fpath, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            print(f"[SUITE] {title}: Total={data.get('total', 0)} Passed={data.get('passed', 0)} Failed={data.get('failed', 0)}")
             if data.get("total", 0) != 300 or data.get("failed", 0) > 0:
                 all_ok = False
+                for rec in [r for r in data.get("records", []) if r.get("status") != "PASS"][:10]:
+                    print(f"   FAIL {rec.get('id')}: {rec.get('name')} -> {rec.get('actual')}")
         loaded.append((sheet_name, title, data))
 
     wb = Workbook()
