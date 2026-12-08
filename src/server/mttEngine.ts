@@ -170,18 +170,23 @@ export function fitDoseResponse4PL(points: { x: number; y: number }[]): IC50Resu
 
   // Transform points to log space for fitting
   const logPoints = validPoints.map(p => ({ xLog: Math.log10(p.x), y: p.y }));
+  const invDenoms = new Array<number>(logPoints.length);
 
   // Step 1: Coarse Grid Search
   for (let logStep = 0; logStep <= 65; logStep++) {
     const candidateLogIC50 = logMin + (logStep / 65) * (logMax - logMin);
     for (let hill = -4.0; hill <= 4.0; hill += 0.25) {
       if (Math.abs(hill) < 0.1) continue;
+      for (let i = 0; i < logPoints.length; i++) {
+        invDenoms[i] = 1 / (1 + Math.pow(10, (candidateLogIC50 - logPoints[i].xLog) * hill));
+      }
       for (let top = 80; top <= 120; top += 5) {
         for (let bottom = -10; bottom <= 30; bottom += 5) {
+          const span = top - bottom;
           let ss = 0;
-          for (const p of logPoints) {
-            const pred = bottom + (top - bottom) / (1 + Math.pow(10, (candidateLogIC50 - p.xLog) * hill));
-            ss += Math.pow(p.y - pred, 2);
+          for (let i = 0; i < logPoints.length; i++) {
+            const diff = logPoints[i].y - (bottom + span * invDenoms[i]);
+            ss += diff * diff;
           }
           if (ss < minSS) {
             minSS = ss;
@@ -201,12 +206,16 @@ export function fitDoseResponse4PL(points: { x: number; y: number }[]): IC50Resu
   for (let logStep = 0; logStep <= 50; logStep++) {
     const candidateLogIC50 = fineMinLog + (logStep / 50) * (fineMaxLog - fineMinLog);
     for (let hill = bestHillSlope - 0.2; hill <= bestHillSlope + 0.2; hill += 0.05) {
+      for (let i = 0; i < logPoints.length; i++) {
+        invDenoms[i] = 1 / (1 + Math.pow(10, (candidateLogIC50 - logPoints[i].xLog) * hill));
+      }
       for (let top = bestTop - 4; top <= bestTop + 4; top += 1) {
         for (let bottom = bestBottom - 4; bottom <= bestBottom + 4; bottom += 1) {
+          const span = top - bottom;
           let ss = 0;
-          for (const p of logPoints) {
-            const pred = bottom + (top - bottom) / (1 + Math.pow(10, (candidateLogIC50 - p.xLog) * hill));
-            ss += Math.pow(p.y - pred, 2);
+          for (let i = 0; i < logPoints.length; i++) {
+            const diff = logPoints[i].y - (bottom + span * invDenoms[i]);
+            ss += diff * diff;
           }
           if (ss < minSS) {
             minSS = ss;
