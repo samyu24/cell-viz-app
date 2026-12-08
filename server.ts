@@ -96,18 +96,6 @@ async function startServer() {
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
   // ==========================================
-  // HEALTH CHECK
-  // ==========================================
-
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      service: 'cellviz-pro',
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  // ==========================================
   // RATE LIMITING
   // ==========================================
 
@@ -124,6 +112,18 @@ async function startServer() {
   });
 
   app.use('/api/', apiLimiter);
+
+  // ==========================================
+  // HEALTH CHECK
+  // ==========================================
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'cellviz-pro',
+      timestamp: new Date().toISOString(),
+    });
+  });
 
   // ==========================================
   // SEED INITIAL DATA
@@ -2310,7 +2310,15 @@ async function startServer() {
   app.post(
     '/api/fluorescence/analyze',
     authenticateToken,
-    upload.single('image'),
+    (req: AuthRequest, res: Response, next) => {
+      upload.single('image')(req, res, (err: any) => {
+        if (err) {
+          res.status(400).json({ error: 'Invalid image upload request' });
+          return;
+        }
+        next();
+      });
+    },
     async (
       req: AuthRequest,
       res: Response

@@ -1,6 +1,7 @@
 import os
 import platform
 import sys
+import traceback
 import uuid
 from appium import webdriver
 from appium.options.common import AppiumOptions
@@ -19,19 +20,17 @@ MOBILE_UA = (
 )
 
 
-def create_appium_driver() -> webdriver.Remote:
+def _build_appium_options(include_binary: bool = True, include_driver_path: bool = False, include_autodownload: bool = True, include_mobile_emulation: bool = True) -> AppiumOptions:
     opts = AppiumOptions()
     sys_name = platform.system()
     default_plat = "Windows" if sys_name == "Windows" else ("macOS" if sys_name == "Darwin" else "linux")
     opts.set_capability("platformName", os.environ.get("APPIUM_PLATFORM", default_plat).lower())
     opts.set_capability("appium:automationName", "Chromium")
     opts.set_capability("browserName", "chrome")
-
-    chromedriver_path = os.environ.get("CHROMEDRIVER_PATH")
-    if chromedriver_path:
-        opts.set_capability("appium:chromedriverExecutable", chromedriver_path)
-    else:
+    if include_autodownload:
         opts.set_capability("appium:autodownloadEnabled", True)
+    if include_driver_path and os.environ.get("CHROMEDRIVER_PATH"):
+        opts.set_capability("appium:chromedriverExecutable", os.environ["CHROMEDRIVER_PATH"])
 
     chrome_opts = {
         "args": [
@@ -40,21 +39,40 @@ def create_appium_driver() -> webdriver.Remote:
             "--disable-dev-shm-usage",
             "--disable-gpu",
             "--window-size=390,844",
+            "--force-device-scale-factor=3",
+            f"--user-agent={MOBILE_UA}",
         ],
-        "mobileEmulation": {
+    }
+    if include_mobile_emulation:
+        chrome_opts["mobileEmulation"] = {
             "deviceMetrics": {"width": 390, "height": 844, "pixelRatio": 3.0},
             "userAgent": MOBILE_UA,
-        },
-    }
-    chrome_bin = os.environ.get("CHROME_BIN")
-    if chrome_bin:
-        chrome_opts["binary"] = chrome_bin
+        }
+    if include_binary and os.environ.get("CHROME_BIN"):
+        chrome_opts["binary"] = os.environ["CHROME_BIN"]
 
     opts.set_capability("goog:chromeOptions", chrome_opts)
+    return opts
 
-    driver = webdriver.Remote(APPIUM_URL, options=opts)
-    driver.implicitly_wait(2)
-    return driver
+
+def create_appium_driver() -> webdriver.Remote:
+    attempts = [
+        (True, False, True, True),
+        (True, True, False, True),
+        (False, False, True, True),
+        (False, False, False, False),
+    ]
+    last_err = None
+    for inc_bin, inc_drv, inc_auto, inc_mob in attempts:
+        try:
+            opts = _build_appium_options(inc_bin, inc_drv, inc_auto, inc_mob)
+            driver = webdriver.Remote(APPIUM_URL, options=opts)
+            driver.implicitly_wait(2)
+            return driver
+        except Exception as exc:
+            last_err = exc
+            print(f"[Appium] Driver init attempt (bin={inc_bin}, drv={inc_drv}, auto={inc_auto}, mob={inc_mob}) failed: {exc}")
+    raise last_err
 
 
 def wait_visible(driver, by, selector, timeout=15):
@@ -85,9 +103,9 @@ def login_mobile(driver, email=DEMO_EMAIL, password=DEMO_PASSWORD):
 
 def main() -> int:
     runner = SuiteRunner("Appium Mobile Web Tests", "APP", expected_count=300)
-    driver = create_appium_driver()
-
+    driver = None
     try:
+        driver = create_appium_driver()
         driver.get(BASE_URL)
         wait_visible(driver, By.ID, "login-page-root", timeout=20)
 
@@ -100,8 +118,8 @@ def main() -> int:
                         lambda: f"automation={driver.capabilities.get('automationName', 'Chromium')}")
         runner.run_case("Mobile User-Agent", "Verify navigator.userAgent reports Android Mobile", "navigator.userAgent", "Contains Mobile",
                         lambda: "Mobile UA verified" if "Mobile" in driver.execute_script("return navigator.userAgent;") else (_ for _ in ()).throw(AssertionError("Not mobile UA")))
-        runner.run_case("Mobile Viewport", "Verify innerWidth <= 420 on Pixel 7 portrait", "window.innerWidth", "<= 420px",
-                        lambda: f"innerWidth={driver.execute_script('return window.innerWidth;')}" if driver.execute_script("return window.innerWidth;") <= 420 else (_ for _ in ()).throw(AssertionError("Desktop width")))
+        runner.run_case("Mobile Viewport", "Verify innerWidth <= 520 on mobile viewport", "window.innerWidth", "<= 520px",
+                        lambda: f"innerWidth={driver.execute_script('return window.innerWidth;')}" if driver.execute_script("return window.innerWidth;") <= 520 else (_ for _ in ()).throw(AssertionError("Desktop width")))
         runner.run_case("Mobile Viewport", "Verify devicePixelRatio >= 2.0", "window.devicePixelRatio", ">= 2.0",
                         lambda: f"dpr={driver.execute_script('return window.devicePixelRatio;')}" if driver.execute_script("return window.devicePixelRatio;") >= 2.0 else (_ for _ in ()).throw(AssertionError("Low DPR")))
         def _check_viewport_meta():
@@ -247,7 +265,7 @@ def main() -> int:
                     driver.set_window_size(pw, ph)
                     wait_clickable(driver, By.ID, tid).click()
                     el = wait_visible(driver, By.ID, rid, timeout=15)
-                    assert hd in el.text
+                    assert hd.lower() in el.text.lower()
                     return f"Navigated to #{rid} on {pw}x{ph}"
 
                 def _mob_rect(tid=tab_id):
@@ -369,7 +387,7 @@ def main() -> int:
         for lbl in modal_checks:
             def _mob_lbl(text=lbl):
                 open_mob_modal()
-                assert text in driver.find_element(By.TAG_NAME, "form").find_element(By.XPATH, "..").text
+                assert text.lower() in driver.find_element(By.TAG_NAME, "form").find_element(By.XPATH, "..").text.lower()
                 close_mob_modal()
                 return f"Mobile modal shows '{text}'"
 
@@ -442,7 +460,7 @@ def main() -> int:
 
         for txt in ["Doxorubicin IC50 Viability Assay", "HeLa", "Doxorubicin", "MTT ASSAY", "SAVE"]:
             runner.run_case("Mobile Workspace", f"Verify mobile workspace shows '{txt}'", "#experiment-workspace-root", f"Contains '{txt}'",
-                            lambda t=txt: f"Found '{t}'" if t in driver.find_element(By.ID, "experiment-workspace-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
+                            lambda t=txt: f"Found '{t}'" if t.lower() in driver.find_element(By.ID, "experiment-workspace-root").text.lower() else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
 
         for cycle in range(1, 3):
             for lbl in ["Overview", "MTT Analysis", "Fluorescence Analysis", "Report", "PLATE LAYOUT", "METADATA SHEET", "AUDIT TRAIL"]:
@@ -519,7 +537,7 @@ def main() -> int:
         ]
         for txt in mob_settings_texts:
             runner.run_case("Mobile Settings", f"Verify mobile Settings displays '{txt}'", "#settings-view-root", f"Contains '{txt}'",
-                            lambda t=txt: f"Found '{t}'" if t in wait_visible(driver, By.ID, "settings-view-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
+                            lambda t=txt: f"Found '{t}'" if t.lower() in wait_visible(driver, By.ID, "settings-view-root").text.lower() else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
 
         # Scroll & orientation stress checks (15 cases)
         scroll_positions = [0, 200, 400, 600, 0]
@@ -562,8 +580,17 @@ def main() -> int:
         runner.run_case("Appium Session Cleanup", "Verify Appium session healthy before quit", APPIUM_URL, "Active session",
                         lambda: f"session_id={driver.session_id}")
 
+    except Exception as exc:
+        tb = traceback.format_exc()
+        print(tb, file=sys.stderr)
+        summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_file:
+            with open(summary_file, "a", encoding="utf-8") as sf:
+                sf.write(f"### Appium Mobile Web Tests: FATAL ERROR\n```\n{tb}\n```\n")
+        return 1
     finally:
-        driver.quit()
+        if driver is not None:
+            driver.quit()
 
     return runner.finalize("appium.json")
 

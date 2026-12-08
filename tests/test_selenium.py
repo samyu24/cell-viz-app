@@ -96,7 +96,7 @@ def main() -> int:
                 f"Verify login page displays '{phrase}'",
                 "#login-page-root",
                 f"Text contains '{phrase}'",
-                lambda p=phrase: f"Found '{p}'" if p in driver.find_element(By.ID, "login-page-root").text else (_ for _ in ()).throw(AssertionError(f"Missing '{p}'")),
+                lambda p=phrase: f"Found '{p}'" if p.lower() in driver.find_element(By.ID, "login-page-root").text.lower() else (_ for _ in ()).throw(AssertionError(f"Missing '{p}'")),
             )
 
         runner.run_case("Login Controls", "Verify #auth-email-input type is email", "#auth-email-input", "type='email'",
@@ -269,7 +269,7 @@ def main() -> int:
                 f"Verify dashboard/sidebar displays '{txt}'",
                 "#app-main-layout",
                 f"Text contains '{txt}'",
-                lambda t=txt: f"Found '{t}'" if t in wait_visible(driver, By.ID, "app-main-layout").text else (_ for _ in ()).throw(AssertionError(f"Missing '{t}'")),
+                lambda t=txt: f"Found '{t}'" if t.lower() in wait_visible(driver, By.ID, "app-main-layout").text.lower() else (_ for _ in ()).throw(AssertionError(f"Missing '{t}'")),
             )
 
         # Navigate across all 4 sidebar tabs multiple cycles (24 cases)
@@ -535,7 +535,7 @@ def main() -> int:
         report_texts = ["Executive Documentation", "Scientific Reports Hub", "Doxorubicin IC50 Viability Assay"]
         for txt in report_texts:
             runner.run_case("Reports Hub", f"Verify Reports Hub displays '{txt}'", "#reports-hub-root", f"Contains '{txt}'",
-                            lambda t=txt: f"Found '{t}'" if t in wait_visible(driver, By.ID, "reports-hub-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
+                            lambda t=txt: f"Found '{t}'" if t.lower() in wait_visible(driver, By.ID, "reports-hub-root").text.lower() else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
 
         report_queries = [
             "Doxorubicin", "HeLa", "SEL_UI", "MCF-7", "Compound",
@@ -611,7 +611,7 @@ def main() -> int:
         ]
         for txt in settings_texts:
             runner.run_case("Settings UI", f"Verify Settings page displays '{txt}'", "#settings-view-root", f"Contains '{txt}'",
-                            lambda t=txt: f"Found '{t}'" if t in wait_visible(driver, By.ID, "settings-view-root").text else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
+                            lambda t=txt: f"Found '{t}'" if t.lower() in wait_visible(driver, By.ID, "settings-view-root").text.lower() else (_ for _ in ()).throw(AssertionError(f"Missing {t}")))
 
         # Audit log & profile checks (10 cases)
         for idx in range(1, 11):

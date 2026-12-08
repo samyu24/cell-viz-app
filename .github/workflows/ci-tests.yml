@@ -72,6 +72,7 @@ jobs:
         run: |
           npm install -g appium
           appium driver install chromium
+          appium driver run chromium install-chromedriver || true
           CHROME_PATH=$(which chrome || which google-chrome || true)
           DRIVER_PATH=$(which chromedriver || true)
           echo "CHROME_BIN=$CHROME_PATH" >> "$GITHUB_ENV"
@@ -80,7 +81,7 @@ jobs:
 
       - name: Start CellViz Pro server & Appium server
         run: |
-          RATE_LIMIT_MAX=2000 npm run start > server_phase1.log 2>&1 &
+          RATE_LIMIT_MAX=2000 node dist/server.cjs > server_phase1.log 2>&1 &
           SERVER_PID=$!
           echo "SERVER_PID=$SERVER_PID" >> "$GITHUB_ENV"
 
@@ -126,9 +127,10 @@ jobs:
 
       - name: Restart server for High-Concurrency Load Tests
         run: |
-          kill $SERVER_PID || true
+          kill -9 $SERVER_PID || true
+          pkill -f "dist/server.cjs" || true
           sleep 2
-          RATE_LIMIT_MAX=100000 npm run start > server_load.log 2>&1 &
+          RATE_LIMIT_MAX=100000 node dist/server.cjs > server_load.log 2>&1 &
           echo "LOAD_SERVER_PID=$!" >> "$GITHUB_ENV"
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/api/health > /dev/null; then
