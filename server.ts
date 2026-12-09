@@ -60,7 +60,7 @@ async function startServer() {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self';"
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self';"
     );
     console.log(`[REQUEST] ${req.method} ${req.path}`);
     next();
@@ -1462,7 +1462,8 @@ async function startServer() {
 
         const {
           wells,
-          plateFormat
+          plateFormat,
+          concentrationUnit
         } = req.body;
 
         if (!Array.isArray(wells)) {
@@ -1476,7 +1477,8 @@ async function startServer() {
         const result =
           analyzeMttPlate(
             wells as WellData[],
-            plateFormat || 96
+            plateFormat || 96,
+            typeof concentrationUnit === 'string' ? concentrationUnit : undefined
           );
 
         res.json({
@@ -1541,7 +1543,8 @@ async function startServer() {
         const analyzedResult =
           analyzeMttPlate(
             data.wells,
-            data.plateFormat || 96
+            data.plateFormat || 96,
+            typeof data.concentrationUnit === 'string' ? data.concentrationUnit : undefined
           );
 
         const maxVerRow =
@@ -1567,6 +1570,13 @@ async function startServer() {
         const now =
           new Date().toISOString();
 
+        const firstTreatedGroup = analyzedResult.stats
+          ?.groupStats
+          .find(
+            g =>
+              g.concentration > 0
+          );
+
         await dbRun(
           `INSERT INTO analyses
           (
@@ -1589,16 +1599,10 @@ async function startServer() {
             JSON.stringify(
               analyzedResult
             ),
-            analyzedResult.stats
-              ?.groupStats
-              .find(
-                g =>
-                  g.concentration > 0
-              )
-              ?.meanViability || 100,
+            firstTreatedGroup?.meanViability ?? null,
             analyzedResult
               .ic50Result
-              ?.ic50 || null,
+              ?.ic50 ?? null,
             now,
           ]
         );
@@ -1868,6 +1872,35 @@ async function startServer() {
         const now =
           new Date().toISOString();
 
+        const imgs = Array.isArray(data.images) ? data.images : [];
+        const yoloCount = imgs.filter((i: any) => i?.analysisMethod === 'yolo').length;
+        const fallbackCount = imgs.filter((i: any) => i?.analysisMethod === 'channel_fallback').length;
+        const summaryMethod =
+          yoloCount > 0 && fallbackCount > 0
+            ? 'mixed'
+            : yoloCount > 0
+            ? 'yolo'
+            : fallbackCount > 0
+            ? 'channel_fallback'
+            : data.summary?.analysisMethod;
+
+        const enrichedData = {
+          ...data,
+          summary: {
+            ...(data.summary || {}),
+            totalImages: data.summary?.totalImages ?? imgs.length,
+            avgViabilityPercent:
+              typeof data.summary?.avgViabilityPercent === 'number'
+                ? data.summary.avgViabilityPercent
+                : 0,
+            totalLiveCells: data.summary?.totalLiveCells ?? 0,
+            totalDeadCells: data.summary?.totalDeadCells ?? 0,
+            ...(summaryMethod ? { analysisMethod: summaryMethod } : {}),
+            yoloImagesCount: yoloCount,
+            fallbackImagesCount: fallbackCount,
+          },
+        };
+
         await dbRun(
           `INSERT INTO analyses
           (
@@ -1886,9 +1919,10 @@ async function startServer() {
             experiment_id,
             userId,
             newVersion,
-            JSON.stringify(data),
-            data.summary
-              ?.avgViabilityPercent || 85,
+            JSON.stringify(enrichedData),
+            typeof enrichedData.summary.avgViabilityPercent === 'number'
+              ? enrichedData.summary.avgViabilityPercent
+              : null,
             now,
           ]
         );
@@ -2486,7 +2520,7 @@ async function startServer() {
         );
 
         // --------------------------------------
-        // LOCATE YOLO SCRIPT
+        // LOCATE YOLO SCRIPT & MODEL (OPTIONAL FALLBACK TO MULTI-CHANNEL ENGINE)
         // --------------------------------------
 
         const yoloScript =
@@ -2496,22 +2530,6 @@ async function startServer() {
             'yolo_detect.py'
           );
 
-        if (!fs.existsSync(yoloScript)) {
-
-          throw new Error(
-            `YOLO detection script not found: ${yoloScript}`
-          );
-        }
-
-        console.log(
-          '[YOLO] Detection script:',
-          yoloScript
-        );
-
-        // --------------------------------------
-        // LOCATE MODEL
-        // --------------------------------------
-
         const modelPath =
           path.join(
             process.cwd(),
@@ -2519,166 +2537,87 @@ async function startServer() {
             'best.pt'
           );
 
-        if (!fs.existsSync(modelPath)) {
-
-          throw new Error(
-            `YOLO model not found: ${modelPath}`
-          );
-        }
-
-        console.log(
-          '[YOLO] Model:',
-          modelPath
-        );
-
-        // --------------------------------------
-        // RUN YOLO PYTHON SCRIPT
-        // --------------------------------------
-
-        console.log(
-          '[YOLO] Starting inference...'
-        );
-
-        const {
-          stdout,
-          stderr
-        } = await execFileAsync(
-          pythonExecutable,
-          [
-            yoloScript,
-            tempImagePath
-          ],
-          {
-            cwd: process.cwd(),
-            windowsHide: true,
-            maxBuffer:
-              50 * 1024 * 1024,
-            env: {
-              ...process.env,
-
-              // Tell the Python script which
-              // model to use.
-              CELLVIZ_MODEL_PATH:
-                modelPath
-            }
-          }
-        );
-
-        if (stderr) {
-
-          console.log(
-            '[YOLO] Python stderr:',
-            stderr
-          );
-        }
-
-        console.log(
-          '[YOLO] Python output received'
-        );
-
-        // --------------------------------------
-        // PARSE PYTHON JSON OUTPUT
-        // --------------------------------------
-
         let result: any = null;
+        let yoloFailureReason: string | null = null;
 
-        const outputLines =
-          stdout
-            .split(/\r?\n/)
-            .map(line => line.trim())
-            .filter(Boolean);
-
-        // The working script prints YOLO logs
-        // followed by a JSON result.
-        //
-        // Search backwards for the JSON line.
-
-        for (
-          let i = outputLines.length - 1;
-          i >= 0;
-          i--
-        ) {
-
-          const line =
-            outputLines[i];
-
+        if (fs.existsSync(yoloScript) && fs.existsSync(modelPath)) {
           try {
+            console.log('[YOLO] Starting inference...');
 
-            const parsed =
-              JSON.parse(line);
+            const {
+              stdout,
+              stderr
+            } = await execFileAsync(
+              pythonExecutable,
+              [
+                yoloScript,
+                tempImagePath
+              ],
+              {
+                cwd: process.cwd(),
+                windowsHide: true,
+                maxBuffer:
+                  50 * 1024 * 1024,
+                env: {
+                  ...process.env,
+                  CELLVIZ_MODEL_PATH:
+                    modelPath
+                }
+              }
+            );
 
-            if (
-              parsed &&
-              typeof parsed ===
-              'object'
-            ) {
-              result = parsed;
-              break;
+            if (stderr) {
+              console.log('[YOLO] Python stderr:', stderr);
             }
 
-          } catch {
-            // Not JSON; continue
+            const outputLines =
+              stdout
+                .split(/\r?\n/)
+                .map(line => line.trim())
+                .filter(Boolean);
+
+            for (
+              let i = outputLines.length - 1;
+              i >= 0;
+              i--
+            ) {
+              try {
+                const parsed = JSON.parse(outputLines[i]);
+                if (parsed && typeof parsed === 'object') {
+                  result = parsed;
+                  break;
+                }
+              } catch {
+                // Not JSON; continue
+              }
+            }
+
+            if (!result) {
+              const trimmed = stdout.trim();
+              const firstBrace = trimmed.indexOf('{');
+              const lastBrace = trimmed.lastIndexOf('}');
+              if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+                try {
+                  result = JSON.parse(trimmed.substring(firstBrace, lastBrace + 1));
+                } catch { }
+              }
+            }
+
+            if (result && result.success === false) {
+              yoloFailureReason = result.error || 'YOLO reported inference failure';
+              console.warn('[YOLO] Model reported error, switching to fallback channel analysis:', yoloFailureReason);
+              result = null;
+            }
+          } catch (yoloErr: any) {
+            yoloFailureReason = yoloErr?.message || 'YOLO execution failed';
+            console.warn('[YOLO] Inference unavailable, switching to fallback channel analysis:', yoloFailureReason);
+            result = null;
           }
+        } else {
+          yoloFailureReason = !fs.existsSync(modelPath)
+            ? 'YOLO weights file models/best.pt not found'
+            : 'YOLO inference script scripts/yolo_detect.py not found';
         }
-
-        // --------------------------------------
-        // FALLBACK JSON EXTRACTION
-        // --------------------------------------
-
-        if (!result) {
-
-          const trimmed =
-            stdout.trim();
-
-          const firstBrace =
-            trimmed.indexOf('{');
-
-          const lastBrace =
-            trimmed.lastIndexOf('}');
-
-          if (
-            firstBrace !== -1 &&
-            lastBrace !== -1 &&
-            lastBrace > firstBrace
-          ) {
-
-            const jsonText =
-              trimmed.substring(
-                firstBrace,
-                lastBrace + 1
-              );
-
-            try {
-              result =
-                JSON.parse(
-                  jsonText
-                );
-            } catch { }
-          }
-        }
-
-        // --------------------------------------
-        // VERIFY RESULT
-        // --------------------------------------
-
-        if (!result) {
-
-          console.error(
-            '[YOLO] Unable to parse Python output:',
-            stdout
-          );
-
-          throw new Error(
-            'YOLO detector returned an invalid response'
-          );
-        }
-
-        console.log(
-          '[YOLO] Detection result:',
-          JSON.stringify(
-            result
-          )
-        );
 
         // --------------------------------------
         // PARSE BODY FOR ROI AND THRESHOLDS
@@ -2710,10 +2649,15 @@ async function startServer() {
         let channelCounts: any = null;
         let finalRoi: any = roi;
 
+        let jimpWidth: number | null = null;
+        let jimpHeight: number | null = null;
+
         try {
           console.log('[YOLO] Decoding image with Jimp for multi-channel analysis...');
           const jimpImg = await Jimp.read(req.file.buffer);
-          console.log('[YOLO] Jimp decode success:', jimpImg.bitmap.width, 'x', jimpImg.bitmap.height);
+          jimpWidth = jimpImg.bitmap.width;
+          jimpHeight = jimpImg.bitmap.height;
+          console.log('[YOLO] Jimp decode success:', jimpWidth, 'x', jimpHeight);
           
           const channelResult = analyzeFluorescenceChannels(
             {
@@ -2734,49 +2678,49 @@ async function startServer() {
           console.error('[YOLO] Jimp decoding or channel analysis failed:', jimpError);
         }
 
+        if (!result && !channelCounts) {
+          res.status(400).json({
+            error: 'Unable to decode or analyze the uploaded image.'
+          });
+          return;
+        }
+
         // --------------------------------------
-        // NORMALIZE YOLO COUNTS
+        // NORMALIZE CELL COUNTS (YOLO AUTHORITATIVE VS FALLBACK CHANNEL ANALYSIS)
         // --------------------------------------
 
-        const liveCells =
-          Number(
-            result.counts?.liveCells ??
-            result.liveCells ??
-            0
-          );
+        const isYoloSuccess = Boolean(result && result.success === true);
+        const analysisMethod: 'yolo' | 'channel_fallback' = isYoloSuccess ? 'yolo' : 'channel_fallback';
+        const analysisMethodLabel = isYoloSuccess
+          ? 'YOLO Object Detection (models/best.pt: Class 0=live, Class 1=dead)'
+          : 'Fallback Multi-Channel Intensity Analysis (Non-YOLO)';
 
-        const deadCells =
-          Number(
-            result.counts?.deadCells ??
-            result.deadCells ??
-            0
-          );
+        const fallbackWarning = !isYoloSuccess
+          ? `YOLO inference did not succeed (${yoloFailureReason || 'model unavailable'}). Counts were generated using Fallback Multi-Channel Intensity Analysis and must NOT be interpreted as YOLO object detections.`
+          : undefined;
 
-        const totalCells =
-          Number(
-            result.counts?.totalCells ??
-            result.totalCells ??
-            liveCells + deadCells
-          );
+        const liveCells = isYoloSuccess
+          ? Number(result?.counts?.liveCells ?? result?.liveCells ?? 0)
+          : Number(channelCounts?.liveCells ?? 0);
 
+        const deadCells = isYoloSuccess
+          ? Number(result?.counts?.deadCells ?? result?.deadCells ?? 0)
+          : Number(channelCounts?.deadCells ?? 0);
+
+        const totalCells = isYoloSuccess
+          ? Number(result?.counts?.totalCells ?? result?.totalCells ?? liveCells + deadCells)
+          : Number(channelCounts?.totalCells ?? liveCells + deadCells);
+
+        const classifiedSum = liveCells + deadCells;
         const viabilityPercent =
-          totalCells > 0
-            ? Number(
-              (
-                (liveCells /
-                  totalCells) *
-                100
-              ).toFixed(2)
-            )
+          classifiedSum > 0
+            ? Number(((liveCells / classifiedSum) * 100).toFixed(2))
+            : totalCells > 0
+            ? Number(((liveCells / totalCells) * 100).toFixed(2))
             : 0;
 
         const cytotoxicityPercent =
-          Number(
-            (
-              100 -
-              viabilityPercent
-            ).toFixed(2)
-          );
+          Number((100 - viabilityPercent).toFixed(2));
 
         // --------------------------------------
         // BUILD FINAL CELLVIZ RESPONSE
@@ -2789,11 +2733,22 @@ async function startServer() {
 
           success: true,
 
+          analysisMethod,
+
+          analysisMethodLabel,
+
+          ...(fallbackWarning ? { fallbackWarning } : {}),
+
+          ...(yoloFailureReason ? { yoloError: yoloFailureReason } : {}),
+
+          confidenceStats: isYoloSuccess ? (result?.confidenceStats || null) : null,
+
           counts: {
             liveCells,
             deadCells,
             totalCells,
             viabilityPercent,
+            cytotoxicityPercent,
             avgLiveIntensity: channelCounts?.avgLiveIntensity ?? 0,
             avgDeadIntensity: channelCounts?.avgDeadIntensity ?? 0,
             liveCellDensityPerMm2,
@@ -2812,33 +2767,41 @@ async function startServer() {
           roi: finalRoi || { centerX: 277, centerY: 277, radius: 250 },
 
           detections:
-            Array.isArray(
-              result.detections
-            )
+            isYoloSuccess && Array.isArray(result?.detections)
               ? result.detections
               : [],
 
-          model: {
-            type: 'YOLO',
-            modelPath:
-              'models/best.pt',
-            classes: {
-              0: 'live',
-              1: 'dead'
-            }
-          },
+          model: isYoloSuccess
+            ? {
+                type: 'YOLO',
+                modelPath: 'models/best.pt',
+                classes: {
+                  0: 'live',
+                  1: 'dead'
+                },
+                confidenceThreshold: result?.model?.confidenceThreshold,
+                iouThreshold: result?.model?.iouThreshold,
+              }
+            : {
+                type: 'Fallback Multi-Channel Intensity Analysis',
+                modelPath: 'src/server/fluorescenceEngine.ts',
+                classes: {
+                  0: 'live (Calcein-AM channel)',
+                  1: 'dead (PI channel)'
+                }
+              },
 
           source: {
             filename:
               req.file.originalname,
             width:
-              result.width ??
-              result.image?.width ??
-              null,
+              result?.width ??
+              result?.image?.width ??
+              jimpWidth,
             height:
-              result.height ??
-              result.image?.height ??
-              null
+              result?.height ??
+              result?.image?.height ??
+              jimpHeight
           },
 
           processedAt:
@@ -2850,23 +2813,7 @@ async function startServer() {
         // --------------------------------------
 
         console.log(
-          `[YOLO] Live cells: ${liveCells}`
-        );
-
-        console.log(
-          `[YOLO] Dead cells: ${deadCells}`
-        );
-
-        console.log(
-          `[YOLO] Total cells: ${totalCells}`
-        );
-
-        console.log(
-          `[YOLO] Viability: ${viabilityPercent}%`
-        );
-
-        console.log(
-          `[YOLO] Cytotoxicity: ${cytotoxicityPercent}%`
+          `[FLUORESCENCE] Method: ${analysisMethod} | Live: ${liveCells} | Dead: ${deadCells} | Total: ${totalCells} | Viability: ${viabilityPercent}%`
         );
 
         // --------------------------------------
@@ -2879,7 +2826,9 @@ async function startServer() {
           'ANALYSIS',
           'fluorescence_' +
           Date.now(),
-          `YOLO fluorescence image analyzed: ${liveCells} live, ${deadCells} dead`
+          isYoloSuccess
+            ? `YOLO fluorescence inference: ${liveCells} live (Class 0), ${deadCells} dead (Class 1)`
+            : `Fallback channel fluorescence analysis (YOLO unavailable): ${liveCells} live est., ${deadCells} dead est.`
         );
 
         // --------------------------------------

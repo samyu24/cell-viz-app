@@ -31,8 +31,7 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
       const pageW = doc.internal.pageSize.getWidth(); // 210 mm
       const pageH = doc.internal.pageSize.getHeight(); // 297 mm
 
-      // --- PAGE 1: Header, Summary Table, Interpretation, and Graphs 1 & 2 ---
-      doc.setFillColor(13, 31, 19); // #0d1f13
+      doc.setFillColor(13, 31, 19);
       doc.rect(0, 0, pageW, 24, 'F');
 
       doc.setTextColor(255, 255, 255);
@@ -44,28 +43,36 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
       doc.setFontSize(9);
       doc.text(`Generated: ${new Date().toLocaleDateString()} | Researcher: ${researcherName}`, 14, 19);
 
-      // Experiment & Specimen Info
       doc.setTextColor(26, 51, 33);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
       doc.text(`Experiment: ${experiment.title || 'Fluorescence Cytometry Assay'}`, 14, 34);
 
-      doc.setFontSize(10);
+      const isFallback = activeImage.analysisMethod === 'channel_fallback';
+      const isYolo = activeImage.analysisMethod === 'yolo';
+      const methodLabel = isYolo
+        ? 'YOLO Object Detection (Class 0: Live, Class 1: Dead)'
+        : isFallback
+        ? 'Fallback Multi-Channel Intensity Analysis (Non-YOLO)'
+        : 'Legacy / Unrecorded';
+
+      doc.setFontSize(9.5);
       doc.setFont('helvetica', 'normal');
       doc.text(
-        `Cell Line: ${experiment.cell_line || 'HeLa'}   |   Field of View: ${activeImage.filename || 'FOV_01'}   |   Total Analyzed FOVs: ${images.length}`,
+        `Cell Line: ${experiment.cell_line || 'HeLa'}   |   FOV: ${activeImage.filename || 'FOV_01'}   |   Total FOVs: ${images.length}`,
         14,
         40
       );
+      doc.setFont('helvetica', 'bold');
+      doc.text(`Analysis Method: ${methodLabel}`, 14, 45);
 
-      // Summary Table Box
       doc.setDrawColor(209, 224, 214);
       doc.setFillColor(249, 251, 249);
-      doc.rect(14, 46, pageW - 28, 44, 'FD');
+      doc.rect(14, 49, pageW - 28, 45, 'FD');
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11);
-      doc.text('Cell Cytometry & Fluorescence Channel Summary', 18, 54);
+      doc.text('Cell Cytometry & Fluorescence Channel Summary', 18, 56);
 
       const { totalCells, liveCells, deadCells, viabilityPercent, liveCellDensityPerMm2 } = activeImage.counts;
       const cytoPercent = Math.max(0, Number((100 - viabilityPercent).toFixed(2)));
@@ -74,64 +81,67 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
       const calceinCh = activeImage.channels.find((c) => c.channel.toLowerCase().includes('calcein'));
       const piCh = activeImage.channels.find((c) => c.channel.toLowerCase().includes('pi'));
 
-      const dapiInt = dapiCh?.intensityMean ?? 42.5;
-      const calceinInt = calceinCh?.intensityMean ?? 128.4;
-      const piInt = piCh?.intensityMean ?? 18.2;
+      const dapiInt = dapiCh?.intensityMean ?? 0;
+      const calceinInt = calceinCh?.intensityMean ?? 0;
+      const piInt = piCh?.intensityMean ?? 0;
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9.5);
 
-      // Col 1
       doc.setFont('helvetica', 'bold');
-      doc.text('Total Cells Counted:', 20, 64);
+      doc.text(isYolo ? 'Total Cells Detected:' : 'Total Cells Estimated:', 20, 65);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${totalCells} cells`, 65, 64);
+      doc.text(`${totalCells} cells`, 66, 65);
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Live Cells (Calcein+):', 20, 72);
+      doc.text('Live Cells:', 20, 72);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${liveCells} cells`, 65, 72);
+      doc.text(`${liveCells} cells`, 66, 72);
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Dead Cells (PI+):', 20, 80);
+      doc.text('Dead Cells:', 20, 79);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${deadCells} cells`, 65, 80);
-
-      // Col 2
-      doc.setFont('helvetica', 'bold');
-      doc.text('Viability %:', 105, 64);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`${viabilityPercent.toFixed(1)}%`, 155, 64);
+      doc.text(`${deadCells} cells`, 66, 79);
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Cytotoxicity %:', 105, 72);
+      doc.text('Viability %:', 108, 65);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${cytoPercent.toFixed(1)}%`, 155, 72);
+      doc.text(`${viabilityPercent.toFixed(2)}%`, 155, 65);
 
       doc.setFont('helvetica', 'bold');
-      doc.text('Live Cell Density:', 105, 80);
+      doc.text('Cytotoxicity %:', 108, 72);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${(liveCellDensityPerMm2 ?? 350).toFixed(1)} cells/mm²`, 155, 80);
+      doc.text(`${cytoPercent.toFixed(2)}%`, 155, 72);
 
-      // Col 3 row below
       doc.setFont('helvetica', 'bold');
-      doc.text('Mean Intensity (DAPI / Calcein / PI):', 20, 86);
+      doc.text('Live Cell Density:', 108, 79);
       doc.setFont('helvetica', 'normal');
-      doc.text(`${dapiInt.toFixed(1)} / ${calceinInt.toFixed(1)} / ${piInt.toFixed(1)} (scale 0-255)`, 88, 86);
+      doc.text(`${(liveCellDensityPerMm2 ?? 0).toFixed(1)} cells/mm²`, 155, 79);
 
-      // Interpretation paragraph
+      doc.setFont('helvetica', 'bold');
+      doc.text('Mean Intensity (DAPI / Calcein / PI):', 20, 88);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`${dapiInt.toFixed(1)} / ${calceinInt.toFixed(1)} / ${piInt.toFixed(1)} (scale 0-255)`, 88, 88);
+
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11);
-      doc.text('Scientific Interpretation', 14, 100);
+      doc.text('Scientific Interpretation & Method Disclosure', 14, 102);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(10);
-      const interpText = `Fluorescence microscopy analysis of ${experiment.title || 'the cell specimen'} revealed ${totalCells} cells in the field of view. Live cell count (Calcein-AM positive) was ${liveCells} cells representing ${viabilityPercent.toFixed(1)}% viability. Dead cell count (Propidium Iodide positive) was ${deadCells} cells. Live cell density was ${(liveCellDensityPerMm2 ?? 350).toFixed(1)} cells/mm².`;
+      doc.setFontSize(9.5);
+      const confLine =
+        isYolo && activeImage.confidenceStats
+          ? ` YOLO confidence average was ${(activeImage.confidenceStats.average * 100).toFixed(1)}% (range ${(activeImage.confidenceStats.minimum * 100).toFixed(1)}%–${(activeImage.confidenceStats.maximum * 100).toFixed(1)}%).`
+          : '';
+      const fallbackNote = isFallback
+        ? ' NOTE: Results were generated via Fallback Multi-Channel Intensity Analysis because the YOLO model could not be run; counts are intensity-based estimates rather than YOLO object detections.'
+        : '';
+
+      const interpText = `Fluorescence analysis of ${experiment.title || 'the cell specimen'} using ${methodLabel} quantified ${totalCells} cells in ${activeImage.filename}. Live cells: ${liveCells} (${viabilityPercent.toFixed(2)}% viability); dead cells: ${deadCells} (${cytoPercent.toFixed(2)}% cytotoxicity); live density: ${(liveCellDensityPerMm2 ?? 0).toFixed(1)} cells/mm².${confLine}${fallbackNote}`;
 
       const splitInterp = doc.splitTextToSize(interpText, pageW - 28);
-      doc.text(splitInterp, 14, 107);
+      doc.text(splitInterp, 14, 108);
 
-      // Footer helper
       const addFooter = () => {
         doc.setDrawColor(209, 224, 214);
         doc.line(14, pageH - 14, pageW - 14, pageH - 14);
@@ -142,14 +152,10 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
         doc.text(`Page ${doc.getNumberOfPages()}`, pageW - 28, pageH - 8);
       };
 
-      // Capture helper
       const captureAndAdd = async (id: string, x: number, y: number, w: number, h: number) => {
         try {
           const el = document.getElementById(id);
-          if (!el) {
-            console.warn(`Element #${id} not found in DOM`);
-            return;
-          }
+          if (!el) return;
 
           const originalGetComputedStyle = window.getComputedStyle;
           window.getComputedStyle = function (element, pElt) {
@@ -175,7 +181,7 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
                   return 'rgb(71, 85, 105)';
                 }
                 if (typeof val === 'function') {
-                  return val.bind(target);
+                  return (val as (...args: unknown[]) => unknown).bind(target);
                 }
                 return val;
               },
@@ -184,7 +190,12 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
 
           let canvas;
           try {
-            canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false });
+            canvas = await html2canvas(el, {
+              scale: 2,
+              useCORS: true,
+              backgroundColor: '#ffffff',
+              logging: false,
+            });
           } finally {
             window.getComputedStyle = originalGetComputedStyle;
           }
@@ -196,12 +207,10 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
         }
       };
 
-      // Embed Graphs 1 & 2 on Page 1
-      await captureAndAdd('chart-fluo-viability-pie', 14, 122, 88, 75);
-      await captureAndAdd('chart-fluo-viability-gauge', 108, 122, 88, 75);
+      await captureAndAdd('chart-fluo-viability-pie', 14, 130, 88, 75);
+      await captureAndAdd('chart-fluo-viability-gauge', 108, 130, 88, 75);
       addFooter();
 
-      // --- PAGE 2: Channel Intensity & Batch Trend Chart ---
       doc.addPage();
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
@@ -212,7 +221,6 @@ export const FluorescencePdfReport: React.FC<FluorescencePdfReportProps> = ({
       await captureAndAdd('chart-fluo-batch-trend', 14, 118, 182, 85);
       addFooter();
 
-      // Download file
       const safeTitle = (experiment.title || 'Fluorescence_Report').replace(/[^a-zA-Z0-9]/g, '_');
       doc.save(`${safeTitle}_Fluorescence_Report.pdf`);
     } catch (e) {

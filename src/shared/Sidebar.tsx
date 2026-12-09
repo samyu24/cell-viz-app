@@ -12,15 +12,23 @@ import {
   Activity,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
+import { AssayFilterTab } from '../dashboard/ExperimentsListView';
 
 export type NavTab = 'dashboard' | 'experiments' | 'reports' | 'settings';
 
 interface SidebarProps {
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
+  experimentsAssayTab?: AssayFilterTab;
+  onSelectExperimentsAssay?: (assay: AssayFilterTab) => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  setActiveTab,
+  experimentsAssayTab = 'all',
+  onSelectExperimentsAssay,
+}) => {
   const { user, logout } = useAuth();
 
   const navItems = [
@@ -70,19 +78,63 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
-              <button
-                key={item.id}
-                id={`nav-tab-${item.id}`}
-                onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition ${
-                  isActive
-                    ? 'bg-[#1a3321] text-[#4ade80] border-l-4 border-[#4ade80] shadow-sm'
-                    : 'text-[#8da494] hover:text-[#eef5f1] hover:bg-[#14281a]'
-                }`}
-              >
-                <Icon className={`w-4 h-4 ${isActive ? 'text-[#4ade80]' : 'text-[#8da494]'}`} />
-                <span>{item.label}</span>
-              </button>
+              <div key={item.id} className="space-y-1">
+                <button
+                  id={`nav-tab-${item.id}`}
+                  onClick={() => {
+                    if (item.id === 'experiments' && onSelectExperimentsAssay) {
+                      onSelectExperimentsAssay('all');
+                    }
+                    setActiveTab(item.id);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    isActive
+                      ? 'bg-[#1a3321] text-[#4ade80] border-l-4 border-[#4ade80] shadow-sm'
+                      : 'text-[#8da494] hover:text-[#eef5f1] hover:bg-[#14281a]'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-[#4ade80]' : 'text-[#8da494]'}`} />
+                  <span>{item.label}</span>
+                </button>
+
+                {item.id === 'experiments' && (
+                  <div className="ml-5 pl-3 border-l border-[#1a3321] space-y-0.5 py-0.5">
+                    <button
+                      type="button"
+                      id="nav-subtab-mtt"
+                      onClick={() => {
+                        onSelectExperimentsAssay?.('mtt');
+                        setActiveTab('experiments');
+                      }}
+                      className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                        activeTab === 'experiments' && experimentsAssayTab === 'mtt'
+                          ? 'bg-[#14281a] text-[#4ade80] font-semibold'
+                          : 'text-[#8da494] hover:text-[#eef5f1] hover:bg-[#14281a]/60'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80] shrink-0" />
+                      <span>MTT Assays</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="nav-subtab-fluorescence"
+                      onClick={() => {
+                        onSelectExperimentsAssay?.('fluorescence');
+                        setActiveTab('experiments');
+                      }}
+                      className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                        activeTab === 'experiments' && experimentsAssayTab === 'fluorescence'
+                          ? 'bg-[#14281a] text-[#5eead4] font-semibold'
+                          : 'text-[#8da494] hover:text-[#eef5f1] hover:bg-[#14281a]/60'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#2dd4bf] shrink-0" />
+                      <span>Fluorescence</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             );
           })}
         </nav>

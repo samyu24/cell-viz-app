@@ -20,6 +20,23 @@ export const PlateLayoutSection: React.FC<PlateLayoutSectionProps> = ({
   const numReps = experiment.num_replicates || 3;
   const compound = experiment.compound || 'Doxorubicin';
 
+  const dataObj = analysis?.data_json
+    ? typeof analysis.data_json === 'string'
+      ? JSON.parse(analysis.data_json)
+      : analysis.data_json
+    : null;
+  const concUnit =
+    dataObj?.concentrationUnit ||
+    experiment.concentration_unit ||
+    (() => {
+      try {
+        const s = localStorage.getItem(`cellviz_exp_info_meta_${experiment.id}`);
+        return s ? JSON.parse(s)?.concentrationUnit || 'µM' : 'µM';
+      } catch {
+        return 'µM';
+      }
+    })();
+
   // Standard concentration gradient for 8 doses
   const concList = [0.001, 0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0];
 
@@ -31,7 +48,7 @@ export const PlateLayoutSection: React.FC<PlateLayoutSectionProps> = ({
       const concVal = concList[concIdx % concList.length];
       return {
         type: 'treatment',
-        label: `${concVal}µM`,
+        label: `${concVal} ${concUnit}`,
         color: 'bg-blue-100 border-blue-300 text-blue-900 font-medium',
       };
     }

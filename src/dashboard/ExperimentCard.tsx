@@ -54,8 +54,13 @@ export const ExperimentCard: React.FC<ExperimentCardProps> = ({
     sparklinePoints = dataObj.images.map((img: any) => img.counts?.viabilityPercent || 85);
   }
 
-  const ic50Val = experiment.ic50 || dataObj?.ic50Result?.ic50;
-  const fluoViab = experiment.avg_viability || dataObj?.summary?.avgViabilityPercent || (analysis?.viability !== undefined ? analysis.viability : null);
+  const ic50Val = dataObj?.ic50Result ? dataObj.ic50Result.ic50 : experiment.ic50;
+  const fluoViab =
+    dataObj?.summary?.avgViabilityPercent !== undefined
+      ? dataObj.summary.avgViabilityPercent
+      : analysis?.viability !== undefined && analysis?.viability !== null
+      ? analysis.viability
+      : experiment.avg_viability ?? null;
 
   const getStatusBadgeClass = (st: string) => {
     switch (st) {
@@ -175,14 +180,18 @@ export const ExperimentCard: React.FC<ExperimentCardProps> = ({
           {experiment.type === 'mtt' ? (
             <div className="flex items-baseline gap-1.5">
               <span className="text-base font-bold text-[#1a3321] font-mono">
-                {ic50Val ? `${ic50Val} µM` : 'Pending'}
+                {ic50Val !== undefined && ic50Val !== null
+                  ? `${ic50Val} ${dataObj?.concentrationUnit || experiment.concentration_unit || 'µM'}`
+                  : dataObj?.ic50Result?.calculable === false
+                  ? 'Not Calculable'
+                  : 'Pending'}
               </span>
               <span className="text-[10px] font-mono text-[#8da494]">IC₅₀ 4-PL</span>
             </div>
           ) : (
             <div className="flex items-baseline gap-1.5">
               <span className="text-base font-bold text-[#1a3321] font-mono">
-                {fluoViab !== null && fluoViab !== undefined ? `${fluoViab}%` : '88.5%'}
+                {fluoViab !== null && fluoViab !== undefined ? `${fluoViab}%` : 'Pending'}
               </span>
               <span className="text-[10px] font-mono text-[#8da494]">Avg Viability</span>
             </div>

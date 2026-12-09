@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { FlaskConical, Search, X } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { FlaskConical, Microscope, Search, X } from 'lucide-react';
 import { Experiment } from '../types/index.js';
 
 interface NewExperimentModalProps {
@@ -7,6 +7,7 @@ interface NewExperimentModalProps {
   onClose: () => void;
   onCreateSuccess: (createdExp: Experiment) => void;
   token: string | null;
+  lockedType?: 'mtt' | 'fluorescence';
 }
 
 export const NewExperimentModal: React.FC<NewExperimentModalProps> = ({
@@ -14,8 +15,9 @@ export const NewExperimentModal: React.FC<NewExperimentModalProps> = ({
   onClose,
   onCreateSuccess,
   token,
+  lockedType,
 }) => {
-  const [experimentType, setExperimentType] = useState<'mtt' | 'fluorescence'>('mtt');
+  const [experimentType, setExperimentType] = useState<'mtt' | 'fluorescence'>(lockedType || 'mtt');
   const [title, setTitle] = useState<string>('');
   const [cellLineSearch, setCellLineSearch] = useState<string>('');
   const [selectedCellLine, setSelectedCellLine] = useState<string>('MCF-7');
@@ -28,6 +30,18 @@ export const NewExperimentModal: React.FC<NewExperimentModalProps> = ({
   const [notes, setNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [showCellLineDropdown, setShowCellLineDropdown] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (lockedType) {
+        setExperimentType(lockedType);
+      }
+      setTitle('');
+      setCompound('');
+      setNotes('');
+      setShowCellLineDropdown(false);
+    }
+  }, [isOpen, lockedType]);
 
   if (!isOpen) return null;
 
@@ -69,6 +83,23 @@ export const NewExperimentModal: React.FC<NewExperimentModalProps> = ({
         createdExp.concentration_unit = unit;
         createdExp.incubation_time = incubationTime;
         createdExp.plate_format = plateFormat;
+        try {
+          localStorage.setItem(
+            `cellviz_exp_info_meta_${createdExp.id}`,
+            JSON.stringify({
+              title: createdExp.title,
+              researcherName: createdExp.principal_investigator || 'S. Samyuktha',
+              experimentDate: new Date().toISOString().split('T')[0],
+              cellLine: finalCellLine,
+              compound: compound.trim(),
+              concentrationUnit: unit,
+              replicates: Number(replicates),
+              plateFormat: `${plateFormat}-Well`,
+              incubationTime,
+              notes: notes.trim(),
+            })
+          );
+        } catch {}
         onCreateSuccess(createdExp);
         onClose();
       } else {
@@ -94,14 +125,40 @@ export const NewExperimentModal: React.FC<NewExperimentModalProps> = ({
         </button>
 
         {/* Modal Header */}
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-          <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100">
-            <FlaskConical className="w-5 h-5" />
+        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3 pr-8">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${
+              lockedType === 'fluorescence'
+                ? 'bg-teal-50 text-teal-700 border-teal-100'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-100'
+            }`}
+          >
+            {lockedType === 'fluorescence' ? (
+              <Microscope className="w-5 h-5" />
+            ) : (
+              <FlaskConical className="w-5 h-5" />
+            )}
           </div>
-          <div>
-            <h3 className="text-base font-bold text-slate-900">
-              Create New Experiment
-            </h3>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-base font-bold text-slate-900">
+                {lockedType === 'mtt'
+                  ? 'New MTT Experiment'
+                  : lockedType === 'fluorescence'
+                  ? 'New Fluorescence Experiment'
+                  : 'Create New Experiment'}
+              </h3>
+              {lockedType === 'mtt' && (
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  MTT Assay
+                </span>
+              )}
+              {lockedType === 'fluorescence' && (
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase tracking-wider bg-teal-50 text-teal-800 border border-teal-200">
+                  Fluorescence
+                </span>
+              )}
+            </div>
             <p className="text-[10px] text-slate-500 uppercase tracking-widest font-mono">
               Laboratory Specification Sheet
             </p>
@@ -111,36 +168,38 @@ export const NewExperimentModal: React.FC<NewExperimentModalProps> = ({
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4 text-xs font-sans">
           
-          {/* Assay Methodology Type */}
-          <div>
-            <label className="block font-bold text-slate-500 uppercase tracking-wider mb-1">
-              Assay Methodology *
-            </label>
-            <div className="grid grid-cols-2 gap-2 bg-slate-50 p-1 rounded-xl border border-slate-200 text-center font-mono">
-              <button
-                type="button"
-                onClick={() => setExperimentType('mtt')}
-                className={`py-2 rounded-lg text-[10px] font-bold transition cursor-pointer ${
-                  experimentType === 'mtt'
-                    ? 'bg-emerald-800 text-white shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                MTT ASSAY
-              </button>
-              <button
-                type="button"
-                onClick={() => setExperimentType('fluorescence')}
-                className={`py-2 rounded-lg text-[10px] font-bold transition cursor-pointer ${
-                  experimentType === 'fluorescence'
-                    ? 'bg-emerald-800 text-white shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                MICROSCOPY ANALYSIS
-              </button>
+          {/* Assay Methodology Type (only shown when unlocked, e.g. from Dashboard) */}
+          {!lockedType && (
+            <div>
+              <label className="block font-bold text-slate-500 uppercase tracking-wider mb-1">
+                Assay Methodology *
+              </label>
+              <div className="grid grid-cols-2 gap-2 bg-slate-50 p-1 rounded-xl border border-slate-200 text-center font-mono">
+                <button
+                  type="button"
+                  onClick={() => setExperimentType('mtt')}
+                  className={`py-2 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                    experimentType === 'mtt'
+                      ? 'bg-emerald-800 text-white shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  MTT ASSAY
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExperimentType('fluorescence')}
+                  className={`py-2 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                    experimentType === 'fluorescence'
+                      ? 'bg-emerald-800 text-white shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  MICROSCOPY ANALYSIS
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Experiment Title */}
           <div>

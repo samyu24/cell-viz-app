@@ -322,7 +322,7 @@ export const ExperimentWorkspace: React.FC<ExperimentWorkspaceProps> = ({
                     } else if (k === 'info') {
                       setOverviewSubTab('metadata');
                     } else if (k === 'files') {
-                      setOverviewSubTab('files');
+                      setOverviewSubTab('metadata');
                     } else if (k === 'activity') {
                       setOverviewSubTab('activity');
                     } else {

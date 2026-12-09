@@ -14,20 +14,24 @@ import { GroupStats } from '../types/index.js';
 
 interface CytotoxicityBarChartProps {
   groupStats: GroupStats[];
+  unit?: string;
 }
 
-export const CytotoxicityBarChart: React.FC<CytotoxicityBarChartProps> = ({ groupStats }) => {
+export const CytotoxicityBarChart: React.FC<CytotoxicityBarChartProps> = ({ groupStats, unit }) => {
+  const resolvedUnit = unit || groupStats[0]?.unit || 'µM';
+
   const getBarColor = (cyto: number) => {
-    if (cyto > 60) return '#ef4444'; // red
-    if (cyto >= 30) return '#f59e0b'; // amber
-    return '#10b981'; // green
+    if (cyto > 60) return '#ef4444';
+    if (cyto >= 30) return '#f59e0b';
+    return '#10b981';
   };
 
-  const formattedData = groupStats.map((item) => {
-    const cyto = Math.max(0, 100 - item.meanViability);
+  const sorted = [...groupStats].sort((a, b) => a.concentration - b.concentration);
+  const formattedData = sorted.map((item) => {
+    const cyto = item.meanCytotoxicity !== undefined ? item.meanCytotoxicity : 100 - item.meanViability;
     return {
       ...item,
-      label: `${item.concentration} µM`,
+      label: item.concentration === 0 ? 'Control' : `${item.concentration} ${resolvedUnit}`,
       cytotoxicity: Number(cyto.toFixed(2)),
       sdValue: item.sd,
     };
@@ -43,22 +47,19 @@ export const CytotoxicityBarChart: React.FC<CytotoxicityBarChartProps> = ({ grou
           </span>
         </h3>
         <p className="text-xs text-slate-500 mt-1">
-          Mean cytotoxicity percentage (100% - Viability%) across tested concentrations (±SD error bars).
+          Mean cytotoxicity percentage (100% − Viability%) across tested concentrations (±SD error bars).
         </p>
       </div>
 
       <div className="h-80 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={formattedData}
-            margin={{ top: 20, right: 30, left: 10, bottom: 25 }}
-          >
+          <BarChart data={formattedData} margin={{ top: 20, right: 30, left: 10, bottom: 25 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
             <XAxis
               dataKey="label"
-              tick={{ fill: '#475569', fontSize: 12 }}
+              tick={{ fill: '#475569', fontSize: 11 }}
               label={{
-                value: 'Concentration Group (µM)',
+                value: `Concentration Group (${resolvedUnit})`,
                 position: 'insideBottom',
                 offset: -15,
                 fill: '#1e293b',
@@ -66,7 +67,7 @@ export const CytotoxicityBarChart: React.FC<CytotoxicityBarChartProps> = ({ grou
               }}
             />
             <YAxis
-              domain={[0, 110]}
+              domain={['auto', 110]}
               tick={{ fill: '#475569', fontSize: 12 }}
               label={{
                 value: 'Cytotoxicity (%)',
@@ -78,7 +79,7 @@ export const CytotoxicityBarChart: React.FC<CytotoxicityBarChartProps> = ({ grou
             />
             <Tooltip
               formatter={(value: any, name: string) => {
-                if (typeof value === 'number') return [`${value.toFixed(1)}%`, 'Cytotoxicity'];
+                if (typeof value === 'number') return [`${value.toFixed(2)}%`, 'Cytotoxicity'];
                 return [value, name];
               }}
               labelFormatter={(label) => `Group: ${label}`}

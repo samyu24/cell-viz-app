@@ -14,15 +14,19 @@ import { GroupStats } from '../types/index.js';
 
 interface DualLineChartProps {
   groupStats: GroupStats[];
-  ic50Value?: number;
+  ic50Value?: number | null;
+  unit?: string;
 }
 
-export const DualLineChart: React.FC<DualLineChartProps> = ({ groupStats, ic50Value }) => {
-  const formattedData = groupStats.map((item) => {
-    const cyto = Math.max(0, 100 - item.meanViability);
+export const DualLineChart: React.FC<DualLineChartProps> = ({ groupStats, ic50Value, unit }) => {
+  const resolvedUnit = unit || groupStats[0]?.unit || 'µM';
+  const sorted = [...groupStats].sort((a, b) => a.concentration - b.concentration);
+
+  const formattedData = sorted.map((item) => {
+    const cyto = item.meanCytotoxicity !== undefined ? item.meanCytotoxicity : 100 - item.meanViability;
     return {
       ...item,
-      label: `${item.concentration} µM`,
+      label: item.concentration === 0 ? 'Control' : `${item.concentration} ${resolvedUnit}`,
       viability: Number(item.meanViability.toFixed(2)),
       cytotoxicity: Number(cyto.toFixed(2)),
     };
@@ -33,29 +37,30 @@ export const DualLineChart: React.FC<DualLineChartProps> = ({ groupStats, ic50Va
       <div className="mb-4">
         <h3 className="text-base font-bold text-[#1a3321] flex items-center justify-between">
           <span>Viability vs. Cytotoxicity Dual Intersection Chart</span>
-          {ic50Value !== undefined && (
+          {ic50Value !== undefined && ic50Value !== null ? (
             <span className="text-xs font-mono px-2.5 py-1 bg-[#eef5f1] text-[#2d5a3c] rounded-lg border border-[#d1e0d6]">
-              IC₅₀ ≈ {ic50Value.toFixed(2)} µM
+              IC₅₀ = {ic50Value.toFixed(2)} {resolvedUnit}
+            </span>
+          ) : (
+            <span className="text-xs font-mono px-2.5 py-1 bg-slate-100 text-slate-600 rounded-lg border border-slate-200">
+              IC₅₀ Not Calculable
             </span>
           )}
         </h3>
         <p className="text-xs text-slate-500 mt-1">
-          Comparison of Cell Viability (%) in green and Cytotoxicity (%) in red across dose concentrations. Intersection point indicates ~50% cell kill.
+          Comparison of Cell Viability (%) in green and Cytotoxicity (%) in red across dose concentrations.
         </p>
       </div>
 
       <div className="h-80 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart
-            data={formattedData}
-            margin={{ top: 20, right: 30, left: 10, bottom: 25 }}
-          >
+          <LineChart data={formattedData} margin={{ top: 20, right: 30, left: 10, bottom: 25 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
             <XAxis
               dataKey="label"
-              tick={{ fill: '#475569', fontSize: 12 }}
+              tick={{ fill: '#475569', fontSize: 11 }}
               label={{
-                value: 'Concentration Group (µM)',
+                value: `Concentration Group (${resolvedUnit})`,
                 position: 'insideBottom',
                 offset: -15,
                 fill: '#1e293b',
@@ -63,7 +68,7 @@ export const DualLineChart: React.FC<DualLineChartProps> = ({ groupStats, ic50Va
               }}
             />
             <YAxis
-              domain={[0, 110]}
+              domain={['auto', 110]}
               tick={{ fill: '#475569', fontSize: 12 }}
               label={{
                 value: 'Percentage (%)',
@@ -74,7 +79,7 @@ export const DualLineChart: React.FC<DualLineChartProps> = ({ groupStats, ic50Va
               }}
             />
             <Tooltip
-              formatter={(value: any, name: string) => [`${Number(value).toFixed(1)}%`, name]}
+              formatter={(value: any, name: string) => [`${Number(value).toFixed(2)}%`, name]}
               labelFormatter={(label) => `Group: ${label}`}
               contentStyle={{
                 backgroundColor: '#ffffff',

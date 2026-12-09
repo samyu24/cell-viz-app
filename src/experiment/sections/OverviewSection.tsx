@@ -44,16 +44,40 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
   const numConcs = experiment.num_concentrations || (dataObj?.stats?.groupStats?.length || 8);
   const numReps = experiment.num_replicates || 3;
 
-  const ic50Val = experiment.ic50 || dataObj?.ic50Result?.ic50;
+  const resolvedUnit =
+    dataObj?.concentrationUnit ||
+    experiment.concentration_unit ||
+    (() => {
+      try {
+        const s = localStorage.getItem(`cellviz_exp_info_meta_${experiment.id}`);
+        return s ? JSON.parse(s)?.concentrationUnit || 'µM' : 'µM';
+      } catch {
+        return 'µM';
+      }
+    })();
+
+  const ic50Val = dataObj?.ic50Result ? dataObj.ic50Result.ic50 : experiment.ic50;
+  const isIc50Calculable =
+    !dataObj?.validationError &&
+    dataObj?.ic50Result?.calculable !== false &&
+    ic50Val !== undefined &&
+    ic50Val !== null;
   const r2Val = dataObj?.ic50Result?.r2;
   const zFactorVal = dataObj?.stats?.zFactor;
-  const avgViability = experiment.avg_viability || dataObj?.summary?.avgViabilityPercent || (analysis?.viability !== undefined ? analysis.viability : null);
+  const avgViability =
+    dataObj?.summary?.avgViabilityPercent !== undefined
+      ? dataObj.summary.avgViabilityPercent
+      : analysis?.viability !== undefined && analysis?.viability !== null
+      ? analysis.viability
+      : experiment.avg_viability ?? null;
+
+  const fluoMethod = dataObj?.summary?.analysisMethod || dataObj?.images?.[0]?.analysisMethod;
 
   let sparklinePoints: number[] = [];
   if (experiment.type === 'mtt' && dataObj?.stats?.groupStats) {
     sparklinePoints = dataObj.stats.groupStats.map((g: any) => g.meanViability);
   } else if (experiment.type === 'fluorescence' && dataObj?.images) {
-    sparklinePoints = dataObj.images.map((img: any) => img.counts?.viabilityPercent || 85);
+    sparklinePoints = dataObj.images.map((img: any) => img.counts?.viabilityPercent ?? 0);
   }
 
   return (
@@ -69,10 +93,15 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                   IC₅₀ Concentration
                 </div>
                 <div className="text-2xl font-black text-[#1a3321] font-mono mt-1">
-                  {ic50Val !== undefined && ic50Val !== null ? `${ic50Val} µM` : 'N/A'}
+                  {isIc50Calculable
+                    ? `${ic50Val} ${resolvedUnit}`
+                    : dataObj?.ic50Result?.calculable === false
+                    ? 'Not Calculable'
+                    : 'N/A'}
                 </div>
                 <div className="text-[11px] text-[#2d5a3c] font-semibold mt-0.5 flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3 text-[#2d5a3c]" /> 4-PL Sigmoidal Model
+                  <CheckCircle2 className="w-3 h-3 text-[#2d5a3c]" />{' '}
+                  {dataObj?.ic50Result?.calculable === false ? 'Insufficient / non-convergent fit' : '4-PL Sigmoidal Model'}
                 </div>
               </div>
               <div className="w-10 h-10 rounded-xl bg-[#eef5f1] text-[#2d5a3c] border border-[#d1e0d6] flex items-center justify-center shrink-0">
@@ -128,7 +157,12 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                   {avgViability !== null && avgViability !== undefined ? `${avgViability}%` : 'N/A'}
                 </div>
                 <div className="text-[11px] text-[#2d5a3c] font-semibold mt-0.5 flex items-center gap-1">
-                  <Activity className="w-3 h-3 text-[#2d5a3c]" /> Cytometry Count Ratio
+                  <Activity className="w-3 h-3 text-[#2d5a3c]" />{' '}
+                  {fluoMethod === 'yolo'
+                    ? 'YOLO Inference'
+                    : fluoMethod === 'channel_fallback'
+                    ? 'Fallback Channel Analysis'
+                    : 'Cytometry Count Ratio'}
                 </div>
               </div>
               <div className="w-10 h-10 rounded-xl bg-[#eef5f1] text-[#2d5a3c] border border-[#d1e0d6] flex items-center justify-center shrink-0">
@@ -293,8 +327,20 @@ export const OverviewSection: React.FC<OverviewSectionProps> = ({
                 </div>
                 <Sparkline data={sparklinePoints} width={360} height={100} color="#2d5a3c" />
                 <div className="flex justify-between w-full max-w-sm text-[10px] font-mono text-[#8da494]">
-                  <span>{experiment.type === 'mtt' ? 'Min Concentration (0.01 µM)' : 'First Image'}</span>
-                  <span>{experiment.type === 'mtt' ? 'Max Concentration (100 µM)' : 'Latest Image'}</span>
+                  <span>
+                    {experiment.type === 'mtt' && dataObj?.stats?.groupStats?.length
+                      ? `Min (${dataObj.stats.groupStats[0].concentration} ${resolvedUnit})`
+                      : experiment.type === 'mtt'
+                      ? `Control (0 ${resolvedUnit})`
+                      : 'First Image'}
+                  </span>
+                  <span>
+                    {experiment.type === 'mtt' && dataObj?.stats?.groupStats?.length
+                      ? `Max (${dataObj.stats.groupStats[dataObj.stats.groupStats.length - 1].concentration} ${resolvedUnit})`
+                      : experiment.type === 'mtt'
+                      ? `Max (${resolvedUnit})`
+                      : 'Latest Image'}
+                  </span>
                 </div>
               </>
             ) : (

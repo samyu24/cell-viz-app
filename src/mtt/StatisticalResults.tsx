@@ -1,12 +1,15 @@
 import React from 'react';
 import { StatisticalResult } from '../types/index.js';
-import { CheckCircle2, Calculator, Sparkles, AlertCircle } from 'lucide-react';
+import { Calculator } from 'lucide-react';
 
 interface StatisticalResultsProps {
   stats: StatisticalResult;
+  unit?: string;
 }
 
-export const StatisticalResults: React.FC<StatisticalResultsProps> = ({ stats }) => {
+export const StatisticalResults: React.FC<StatisticalResultsProps> = ({ stats, unit }) => {
+  const resolvedUnit = unit || stats.groupStats?.[0]?.unit || 'µM';
+
   return (
     <div className="space-y-6">
       {/* Overview Metric Cards */}
@@ -25,7 +28,7 @@ export const StatisticalResults: React.FC<StatisticalResultsProps> = ({ stats })
           </div>
           <div className="text-2xl font-black text-[#1a3321]">F = {stats.anova.fStat}</div>
           <div className="text-[11px] text-[#2d5a3c] font-semibold">
-            p-value = {stats.anova.pValue} ({stats.anova.significant ? 'p < 0.001 ***' : 'ns'})
+            p-value = {stats.anova.pValue} ({stats.anova.significant ? 'p < 0.05 *' : 'ns'})
           </div>
         </div>
 
@@ -34,7 +37,7 @@ export const StatisticalResults: React.FC<StatisticalResultsProps> = ({ stats })
             Flagged Outlier Replicates
           </div>
           <div className="text-2xl font-black text-[#1a3321]">{stats.outliersCount} Outliers</div>
-          <div className="text-[11px] text-[#8da494]">Grubbs' Test Criterion (α = 0.05)</div>
+          <div className="text-[11px] text-[#8da494]">&gt; 2.5 SD Replicate Criterion</div>
         </div>
       </div>
 
@@ -43,7 +46,7 @@ export const StatisticalResults: React.FC<StatisticalResultsProps> = ({ stats })
         <div className="bg-white rounded-xl border border-[#d1e0d6] shadow-sm overflow-hidden">
           <div className="p-4 border-b border-[#f0f4f1] bg-[#f9fbf9] flex items-center justify-between">
             <h3 className="text-xs font-bold font-mono uppercase tracking-wider text-[#1a3321] flex items-center gap-2">
-              <Calculator className="w-4 h-4 text-[#2d5a3c]" /> Dose Group Means, SD, SEM & Significance vs Control
+              <Calculator className="w-4 h-4 text-[#2d5a3c]" /> Dose Group Means, SD, SEM &amp; Significance vs Control
             </h3>
             <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#eef5f1] text-[#2d5a3c] border border-[#d1e0d6]">
               {stats.groupStats.length} DOSE GROUPS
@@ -54,7 +57,9 @@ export const StatisticalResults: React.FC<StatisticalResultsProps> = ({ stats })
             <table className="w-full text-left text-xs font-mono">
               <thead className="bg-[#f9fbf9] border-b border-[#d1e0d6] text-[#8da494] uppercase tracking-wider text-[10px] font-bold">
                 <tr>
-                  <th className="px-4 py-3">Concentration</th>
+                  <th className="px-4 py-3">
+                    Concentration <span className="normal-case">({resolvedUnit})</span>
+                  </th>
                   <th className="px-4 py-3">Mean Viability</th>
                   <th className="px-4 py-3">Standard Deviation (SD)</th>
                   <th className="px-4 py-3">Standard Error (SEM)</th>
@@ -66,16 +71,18 @@ export const StatisticalResults: React.FC<StatisticalResultsProps> = ({ stats })
                 {stats.groupStats.map((grp, idx) => (
                   <tr key={idx} className="hover:bg-[#f4f8f5] transition">
                     <td className="px-4 py-3 font-bold text-[#1a3321]">
-                      {grp.concentration} µM
+                      {grp.concentration === 0
+                        ? `Control (0 ${resolvedUnit})`
+                        : `${grp.concentration} ${resolvedUnit}`}
                     </td>
                     <td className="px-4 py-3 font-bold text-[#2d5a3c]">
-                      {grp.meanViability.toFixed(1)}%
+                      {grp.meanViability.toFixed(2)}%
                     </td>
                     <td className="px-4 py-3 text-[#8da494]">±{grp.sd.toFixed(2)}</td>
                     <td className="px-4 py-3 text-[#8da494]">±{grp.sem.toFixed(2)}</td>
                     <td className="px-4 py-3 text-[#1a3321]">{grp.n}</td>
                     <td className="px-4 py-3 text-right font-bold text-[#2d5a3c]">
-                      {grp.significance || (grp.concentration > 1 ? '***' : 'ns')}
+                      {grp.significance || 'ns'}
                     </td>
                   </tr>
                 ))}

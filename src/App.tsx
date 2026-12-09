@@ -7,12 +7,13 @@ import { SettingsView } from './settings/SettingsView';
 import { ReportGenerator } from './reports/ReportGenerator';
 import { Experiment } from './types/index.js';
 import { DashboardView } from './dashboard/DashboardView';
-import { ExperimentsListView } from './dashboard/ExperimentsListView';
+import { ExperimentsListView, AssayFilterTab } from './dashboard/ExperimentsListView';
 import { ReportsHubView } from './reports/ReportsHubView';
 
 const MainLayout: React.FC = () => {
   const { user, isLoading, token } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [experimentsAssayTab, setExperimentsAssayTab] = useState<AssayFilterTab>('all');
   const [activeExperiment, setActiveExperiment] = useState<Experiment | null>(null);
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('overview');
 
@@ -114,6 +115,12 @@ const MainLayout: React.FC = () => {
             setActiveTab(tab);
             setActiveExperiment(null);
           }}
+          experimentsAssayTab={experimentsAssayTab}
+          onSelectExperimentsAssay={(assay) => {
+            setExperimentsAssayTab(assay);
+            setActiveTab('experiments');
+            setActiveExperiment(null);
+          }}
         />
       )}
 
@@ -132,6 +139,9 @@ const MainLayout: React.FC = () => {
                 token={token}
                 onSelectExperiment={(exp) => handleSelectExperiment(exp, 'mtt-analysis')}
                 onNavigateTab={(tab) => {
+                  if (tab === 'experiments') {
+                    setExperimentsAssayTab('all');
+                  }
                   setActiveTab(tab);
                   setActiveExperiment(null);
                 }}
@@ -141,6 +151,8 @@ const MainLayout: React.FC = () => {
             {activeTab === 'experiments' && (
               <ExperimentsListView
                 token={token}
+                activeAssayTab={experimentsAssayTab}
+                onAssayTabChange={setExperimentsAssayTab}
                 onSelectExperiment={(exp) => handleSelectExperiment(exp, 'overview')}
               />
             )}

@@ -1,21 +1,27 @@
 import fs from 'fs';
 import initSqlJs from 'sql.js';
 import { Pool } from 'pg';
+import dotenv from 'dotenv';
 
-const connectionString = 'postgresql://neondb_owner:npg_C2Ouj6PpDJyz@ep-purple-poetry-b458o6c8-pooler.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require';
+dotenv.config();
+
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) {
+  console.error('Error: DATABASE_URL environment variable is required for migration. Set it in your .env file.');
+  process.exit(1);
+}
 
 async function migrate() {
-  console.log('Starting migration from SQLite to Neon PostgreSQL...');
-  
-  // 1. Connect to PostgreSQL
+  console.log('Starting migration from SQLite to PostgreSQL...');
+
+  // 1. Connect to PostgreSQL using environment configuration
   const pool = new Pool({ connectionString });
-  
+
   // 2. Load SQLite DB
   const SQL = await initSqlJs();
   const filebuffer = fs.readFileSync('cellviz.sqlite');
   const db = new SQL.Database(filebuffer);
-  
-  // Helper to get all rows from SQLite
+
   const getRows = (tableName: string) => {
     try {
       const res = db.exec(`SELECT * FROM ${tableName}`);
@@ -44,31 +50,27 @@ async function migrate() {
 
   console.log(`Found: ${users.length} users, ${experiments.length} experiments, ${analyses.length} analyses`);
 
-  // Map old user IDs to new user IDs based on email
   const userIdMap: Record<string, string> = {};
 
-  // Helper to run query safely
   const safeRun = async (query: string, params: any[]) => {
     try {
       await pool.query(query, params);
     } catch (e: any) {
-      if (e.code !== '23505') { // Ignore unique constraint violations
+      if (e.code !== '23505') {
         console.error('Error:', e.message, 'Query:', query);
       }
     }
   };
 
-  // 1. Migrate and Map Users
   for (const user of users) {
     try {
       await pool.query(
         `INSERT INTO users (id, email, password_hash, role, name, created_at) VALUES ($1, $2, $3, $4, $5, $6)`,
         [user.id, user.email, user.password_hash, user.role, user.name, user.created_at]
       );
-      userIdMap[user.id] = user.id; // Inserted successfully
+      userIdMap[user.id] = user.id;
     } catch (e: any) {
       if (e.code === '23505') {
-        // Email already exists! Let's get the Postgres ID for this email.
         const res = await pool.query('SELECT id FROM users WHERE email = $1', [user.email]);
         if (res.rows.length > 0) {
           userIdMap[user.id] = res.rows[0].id;
@@ -79,10 +81,8 @@ async function migrate() {
     }
   }
 
-  // Helper to map ID
   const mapId = (oldId: string) => userIdMap[oldId] || oldId;
 
-  // Migrate experiments
   for (const exp of experiments) {
     await safeRun(
       `INSERT INTO experiments (id, owner_id, title, description, type, status, cell_line, compound, principal_investigator, num_concentrations, num_replicates, created_at, updated_at) 
@@ -91,7 +91,6 @@ async function migrate() {
     );
   }
 
-  // Migrate analyses
   for (const anl of analyses) {
     await safeRun(
       `INSERT INTO analyses (id, experiment_id, owner_id, version, data_json, viability, ic50, status, ai_summary, created_at) 
@@ -100,7 +99,6 @@ async function migrate() {
     );
   }
 
-  // Migrate wells
   for (const well of wells) {
     await safeRun(
       `INSERT INTO wells (id, analysis_id, row, col, value, flag, flag_reason) 
@@ -109,7 +107,6 @@ async function migrate() {
     );
   }
 
-  // Migrate collaborators
   for (const col of collaborators) {
     await safeRun(
       `INSERT INTO collaborators (experiment_id, user_id, permission) 
@@ -118,7 +115,6 @@ async function migrate() {
     );
   }
 
-  // Migrate audit_log
   for (const log of audit_log) {
     await safeRun(
       `INSERT INTO audit_log (id, user_id, action, entity, entity_id, details, timestamp) 
@@ -127,7 +123,6 @@ async function migrate() {
     );
   }
 
-  // Migrate comments
   for (const comment of comments) {
     await safeRun(
       `INSERT INTO comments (id, experiment_id, user_id, user_email, content, created_at) 
@@ -136,7 +131,6 @@ async function migrate() {
     );
   }
 
-  // Migrate plate_templates
   for (const tpl of plate_templates) {
     await safeRun(
       `INSERT INTO plate_templates (id, owner_id, name, description, format, layout_json, created_at) 

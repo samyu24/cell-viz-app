@@ -3,7 +3,6 @@ import { Experiment, FluorescenceImageData, FluorescenceAnalysisData } from '../
 import { useAuth } from '../auth/AuthContext';
 import { ChannelSplitter } from './ChannelSplitter.tsx';
 import { CellCountsSummary } from './CellCountsSummary.tsx';
-
 import { CellImageUploader } from './CellImageUploader.tsx';
 import { CommentsSection } from '../shared/CommentsSection.tsx';
 import { ViabilityPieChart } from './ViabilityPieChart.tsx';
@@ -11,7 +10,17 @@ import { ChannelIntensityChart } from './ChannelIntensityChart.tsx';
 import { ViabilityGauge } from './ViabilityGauge.tsx';
 import { BatchTrendChart } from './BatchTrendChart.tsx';
 import { FluorescencePdfReport } from './FluorescencePdfReport.tsx';
-import { Microscope, Save, CheckCircle2, Sparkles, Layers, Loader2, BarChart3 } from 'lucide-react';
+import {
+  Microscope,
+  Save,
+  CheckCircle2,
+  Loader2,
+  BarChart3,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
+} from 'lucide-react';
 
 interface FluorescenceViewProps {
   experiment: Experiment;
@@ -54,7 +63,9 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
   const [selectedImageIdx, setSelectedImageIdx] = useState<number>(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [showModelDocs, setShowModelDocs] = useState<boolean>(false);
   const [hasAnalyzed, setHasAnalyzed] = useState<boolean>(
     Boolean(initialAnalysis?.data_json?.images?.length)
   );
@@ -71,6 +82,7 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
   const handleAnalyzeImage = async () => {
     if (!activeImage) return;
     setIsAnalyzing(true);
+    setAnalyzeError(null);
     try {
       const storedToken = localStorage.getItem('token') || token;
       const resImg = await fetch(activeImage.imageUrl);
@@ -81,9 +93,9 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
         formData.append('roi', JSON.stringify(activeImage.roi));
       }
       const thresholds = {
-        dapi: activeImage.channels.find(c => c.channel.toLowerCase().includes('dapi'))?.threshold || 30,
-        calcein: activeImage.channels.find(c => c.channel.toLowerCase().includes('calcein'))?.threshold || 40,
-        pi: activeImage.channels.find(c => c.channel.toLowerCase().includes('pi'))?.threshold || 35,
+        dapi: activeImage.channels.find((c) => c.channel.toLowerCase().includes('dapi'))?.threshold || 30,
+        calcein: activeImage.channels.find((c) => c.channel.toLowerCase().includes('calcein'))?.threshold || 40,
+        pi: activeImage.channels.find((c) => c.channel.toLowerCase().includes('pi'))?.threshold || 35,
       };
       formData.append('thresholds', JSON.stringify(thresholds));
 
@@ -103,6 +115,13 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
           if (data.counts) cur.counts = data.counts;
           if (data.channels) cur.channels = data.channels;
           if (data.roi) cur.roi = data.roi;
+          cur.analysisMethod = data.analysisMethod;
+          cur.analysisMethodLabel = data.analysisMethodLabel;
+          cur.fallbackWarning = data.fallbackWarning;
+          cur.confidenceStats = data.confidenceStats || null;
+          cur.detectionsCount = Array.isArray(data.detections) ? data.detections.length : 0;
+          cur.modelInfo = data.model || undefined;
+          cur.processedAt = data.processedAt || new Date().toISOString();
         }
         setImages(updated);
         setHasAnalyzed(true);
@@ -110,10 +129,10 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
           document.getElementById('fluo-analysis-graphs-section')?.scrollIntoView({ behavior: 'smooth' });
         }, 200);
       } else {
-        alert(data.error || 'Failed to analyze fluorescence image');
+        setAnalyzeError(data.error || 'Failed to analyze fluorescence image.');
       }
     } catch (err: any) {
-      alert('Error analyzing fluorescence image: ' + err.message);
+      setAnalyzeError('Error analyzing fluorescence image: ' + err.message);
     } finally {
       setIsAnalyzing(false);
     }
@@ -123,11 +142,23 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
     setIsSaving(true);
     setSaveMessage(null);
     try {
-      const totalLive = images.reduce((s, i) => s + i.counts.liveCells, 0);
-      const totalDead = images.reduce((s, i) => s + i.counts.deadCells, 0);
-      const avgViab = images.length > 0
-        ? Number((images.reduce((s, i) => s + i.counts.viabilityPercent, 0) / images.length).toFixed(2))
-        : 85.0;
+      const totalLive = images.reduce((s, i) => s + (i.counts?.liveCells || 0), 0);
+      const totalDead = images.reduce((s, i) => s + (i.counts?.deadCells || 0), 0);
+      const avgViab =
+        images.length > 0
+          ? Number(
+              (images.reduce((s, i) => s + (i.counts?.viabilityPercent || 0), 0) / images.length).toFixed(2)
+            )
+          : 0;
+
+      const yoloCount = images.filter((i) => i.analysisMethod === 'yolo').length;
+      const fallbackCount = images.filter((i) => i.analysisMethod === 'channel_fallback').length;
+      const overallMethod: FluorescenceAnalysisData['summary']['analysisMethod'] =
+        yoloCount > 0 && fallbackCount > 0
+          ? 'mixed'
+          : yoloCount > 0
+          ? 'yolo'
+          : 'channel_fallback';
 
       const payload: FluorescenceAnalysisData = {
         images,
@@ -136,6 +167,9 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
           avgViabilityPercent: avgViab,
           totalLiveCells: totalLive,
           totalDeadCells: totalDead,
+          analysisMethod: overallMethod,
+          yoloImagesCount: yoloCount,
+          fallbackImagesCount: fallbackCount,
         },
       };
 
@@ -152,7 +186,7 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
       });
 
       if (res.ok) {
-        setSaveMessage('Fluorescence analysis saved successfully!');
+        setSaveMessage(`Fluorescence analysis saved (${overallMethod === 'yolo' ? 'YOLO Inference' : overallMethod === 'mixed' ? 'Mixed YOLO/Fallback' : 'Fallback Channel Analysis'}).`);
         if (onAnalysisSaved) onAnalysisSaved();
       } else {
         const errData = await res.json();
@@ -172,7 +206,7 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-mono uppercase tracking-wider font-bold">
-              Multi-Channel Cytometry
+              Multi-Channel Cytometry &amp; YOLO Detection
             </span>
             <span className="text-xs text-slate-400">• {images.length} Image Field(s)</span>
           </div>
@@ -209,12 +243,18 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
       {saveMessage && (
         <div
           className={`p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
-            saveMessage.includes('successfully')
+            saveMessage.includes('saved')
               ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
               : 'bg-red-50 text-red-700 border border-red-200'
           }`}
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-600" /> {saveMessage}
+        </div>
+      )}
+
+      {analyzeError && (
+        <div className="p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 bg-red-50 text-red-800 border border-red-200">
+          <AlertTriangle className="w-4 h-4 text-red-600" /> {analyzeError}
         </div>
       )}
 
@@ -225,11 +265,10 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
           <ChannelSplitter
             imageData={activeImage}
             onThresholdsChanged={(newTh) => {
-              // Update thresholds in state for background noise cutoff parameters
               const updated = [...images];
               const cur = updated[selectedImageIdx];
               if (cur) {
-                cur.channels = cur.channels.map(c => {
+                cur.channels = cur.channels.map((c) => {
                   if (c.channel === 'dapi') return { ...c, threshold: newTh.dapi };
                   if (c.channel === 'calcein') return { ...c, threshold: newTh.calcein };
                   if (c.channel === 'pi') return { ...c, threshold: newTh.pi };
@@ -240,9 +279,6 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
             }}
           />
 
-
-
-          {/* Prominent Analyse Button */}
           <div className="pt-2">
             <button
               id="fluo-analyse-btn"
@@ -254,12 +290,12 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
               {isAnalyzing ? (
                 <>
                   <Loader2 className="w-6 h-6 text-[#4ade80] animate-spin" />
-                  <span>ANALYSING FLUORESCENCE CHANNELS & COUNTING CELLS...</span>
+                  <span>RUNNING YOLO &amp; MULTI-CHANNEL FLUORESCENCE ANALYSIS...</span>
                 </>
               ) : (
                 <>
                   <Microscope className="w-6 h-6 text-[#4ade80]" />
-                  <span>ANALYSE FLUORESCENCE IMAGE & GENERATE GRAPHS</span>
+                  <span>ANALYSE FLUORESCENCE IMAGE &amp; GENERATE GRAPHS</span>
                 </>
               )}
             </button>
@@ -268,7 +304,14 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
 
         {/* Right Column: Counts Summary & Batch Queue */}
         <div className="lg:col-span-5 space-y-6">
-          <CellCountsSummary counts={activeImage.counts} />
+          <CellCountsSummary
+            counts={activeImage.counts}
+            analysisMethod={activeImage.analysisMethod}
+            analysisMethodLabel={activeImage.analysisMethodLabel}
+            confidenceStats={activeImage.confidenceStats}
+            fallbackWarning={activeImage.fallbackWarning}
+            detectionsCount={activeImage.detectionsCount}
+          />
 
           <CellImageUploader
             images={images}
@@ -285,16 +328,58 @@ export const FluorescenceView: React.FC<FluorescenceViewProps> = ({
         </div>
       </div>
 
-      {/* 5 Fluorescence Analysis Graphs & PDF Download (Visible After Analyse is Clicked) */}
+      {/* Dataset & YOLO Model Documentation Section */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowModelDocs(!showModelDocs)}
+          className="w-full p-4 bg-slate-50 hover:bg-slate-100/80 transition flex items-center justify-between text-xs font-bold font-mono text-slate-800 cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-emerald-700" />
+            Dataset &amp; YOLO Model Documentation (Academic Provenance)
+          </span>
+          {showModelDocs ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+        </button>
+
+        {showModelDocs && (
+          <div className="p-6 text-xs text-slate-700 space-y-4 border-t border-slate-200">
+            <p className="text-[11px] text-slate-500">
+              Verified directly from project artifacts (<code>models/best.pt</code> checkpoint header and{' '}
+              <code>scripts/yolo_detect.py</code>). Fields without verifiable source records in the repository are explicitly marked as <strong>NOT DOCUMENTED</strong>.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono text-[11px]">
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="font-bold text-slate-900">1. Dataset Provenance &amp; Annotations</div>
+                <div><strong>Dataset Name &amp; Source:</strong> NOT DOCUMENTED (trained externally in Colab <code>/content/cellviz_yolo/data.yaml</code>)</div>
+                <div><strong>Dataset Description:</strong> Two-class live/dead fluorescence cell microscopy object detection dataset (exact specimen/acquisition metadata NOT DOCUMENTED)</div>
+                <div><strong>Class Definitions:</strong> Class <code>0</code> = <code>live</code> (viable/Calcein-AM+), Class <code>1</code> = <code>dead</code> (compromised/PI+)</div>
+                <div><strong>Annotation Format:</strong> Ultralytics YOLO detection format (verified via <code>task: detect</code> &amp; <code>data.yaml</code>)</div>
+                <div><strong>Train / Val / Test Split:</strong> NOT DOCUMENTED</div>
+              </div>
+
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="font-bold text-slate-900">2. YOLO Model &amp; Evaluation Metrics</div>
+                <div><strong>Architecture &amp; Framework:</strong> YOLOv11n DetectionModel (<code>yolo11n.yaml</code>, Ultralytics <code>8.4.117</code>, trained <code>2026-08-11T14:24:00Z</code>)</div>
+                <div><strong>Training Configuration:</strong> <code>epochs=50</code>, <code>batch=16</code>, <code>optimizer=auto</code>, <code>conf=0.25</code>, <code>iou=0.45</code> (<code>imgsz</code> header byte unreadable — NOT DOCUMENTED)</div>
+                <div><strong>Precision / Recall / mAP50 / mAP50-95:</strong> NOT DOCUMENTED (no training <code>results.csv</code> present and binary weight archive fails zip central-directory check in runtime)</div>
+                <div><strong>Runtime Execution Rule:</strong> Uses YOLO detections authoritatively when inference succeeds; switches transparently to multi-channel Otsu fallback with explicit warning if YOLO fails.</div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Fluorescence Analysis Graphs & PDF Download */}
       {hasAnalyzed && (
         <div id="fluo-analysis-graphs-section" className="space-y-6 pt-6 border-t border-slate-200">
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
             <div>
               <h2 className="text-lg font-bold text-[#1a3321] flex items-center gap-2">
-                <BarChart3 className="w-6 h-6 text-[#2d5a3c]" /> Fluorescence Cytometry Analytics & Multi-Channel Graphs
+                <BarChart3 className="w-6 h-6 text-[#2d5a3c]" /> Fluorescence Cytometry Analytics &amp; Multi-Channel Graphs
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Cell viability breakdown, Calcein/PI composition, radial viability gauge, channel intensity profile, and batch FOV trends.
+                Active Method: {activeImage.analysisMethodLabel || (activeImage.analysisMethod === 'yolo' ? 'YOLO Inference' : 'Fallback Multi-Channel Intensity Analysis')}
               </p>
             </div>
           </div>

@@ -23,9 +23,12 @@ export interface Experiment {
   status?: ExperimentStatus;
   num_concentrations?: number;
   num_replicates?: number;
+  concentration_unit?: string;
+  incubation_time?: string;
+  plate_format?: 96 | 384;
   num_images?: number;
   avg_viability?: number;
-  ic50?: number;
+  ic50?: number | null;
   type: ExperimentType;
   created_at: string;
   updated_at: string;
@@ -41,36 +44,50 @@ export interface WellData {
   colLabel: string; // '1', '2'...
   wellName: string; // 'A1', 'B2'...
   type: 'blank' | 'control' | 'treatment' | 'empty';
-  concentration?: number; // Concentration in uM / ug/mL
+  concentration?: number;
   unit?: string;
   rawAbsorbance: number; // Raw OD at 570nm
-  correctedAbsorbance?: number;
-  viabilityPercent?: number; // % relative to control
+  correctedAbsorbance?: number; // Raw OD - Blank OD (subtracted once)
+  viabilityPercent?: number; // % relative to corrected control
+  cytotoxicityPercent?: number; // 100 - viabilityPercent
   isFlagged?: boolean;
   flagReason?: string;
   notes?: string;
 }
 
 export interface IC50Result {
-  ic50: number; // uM or uM equivalents
-  ec50?: number;
-  hillSlope: number; // B parameter
-  top: number; // D parameter
-  bottom: number; // A parameter
+  ic50: number | null;
+  ec50?: number | null;
+  hillSlope: number | null; // Hill slope parameter
+  top: number | null; // Upper asymptote
+  bottom: number | null; // Lower asymptote
   r2: number; // Coefficient of determination
-  ci95Low: number;
-  ci95High: number;
+  ci95Low: number | null;
+  ci95High: number | null;
+  unit?: string;
+  calculable?: boolean;
+  status?: 'reliable' | 'questionable' | 'unreliable';
+  message?: string;
+  warnings?: string[];
 }
 
 export interface GroupStats {
   groupName: string;
   concentration: number;
+  unit?: string;
   meanViability: number;
+  meanCytotoxicity?: number;
   sd: number;
   sem: number;
   n: number;
   pValueVsControl?: number;
   significance?: 'ns' | '*' | '**' | '***' | '****';
+  meanRawOD?: number;
+  meanOD?: number; // Blank-corrected Mean OD
+  sdOD?: number;
+  semOD?: number;
+  sdViability?: number;
+  semViability?: number;
 }
 
 export interface StatisticalResult {
@@ -88,13 +105,19 @@ export interface StatisticalResult {
 
 export interface MttAnalysisData {
   plateFormat: 96 | 384;
+  concentrationUnit?: string;
   blankAbsorbanceMean: number;
+  controlRawAbsorbanceMean?: number;
   controlAbsorbanceMean: number;
   wells: WellData[];
   ic50Result?: IC50Result;
   stats?: StatisticalResult;
   templateName?: string;
   notes?: string;
+  validationError?: string;
+  dataWarnings?: string[];
+  isNonMonotonic?: boolean;
+  nonMonotonicMessage?: string;
 }
 
 export interface FluorescenceChannel {
@@ -110,6 +133,7 @@ export interface CellCountResult {
   liveCells: number;
   deadCells: number;
   viabilityPercent: number;
+  cytotoxicityPercent?: number;
   avgLiveIntensity: number;
   avgDeadIntensity: number;
   liveCellDensityPerMm2: number;
@@ -121,6 +145,14 @@ export interface AlignmentRoi {
   radius: number;
 }
 
+export type FluorescenceAnalysisMethod = 'yolo' | 'channel_fallback';
+
+export interface YoloConfidenceStats {
+  average: number;
+  minimum: number;
+  maximum: number;
+}
+
 export interface FluorescenceImageData {
   imageId: string;
   filename: string;
@@ -130,6 +162,18 @@ export interface FluorescenceImageData {
   roi?: AlignmentRoi;
   backgroundSubtracted: boolean;
   processedAt: string;
+  analysisMethod?: FluorescenceAnalysisMethod;
+  analysisMethodLabel?: string;
+  fallbackWarning?: string;
+  confidenceStats?: YoloConfidenceStats | null;
+  detectionsCount?: number;
+  modelInfo?: {
+    type: string;
+    modelPath: string;
+    classes?: Record<string, string>;
+    confidenceThreshold?: number;
+    iouThreshold?: number;
+  };
 }
 
 export interface FluorescenceAnalysisData {
@@ -139,6 +183,9 @@ export interface FluorescenceAnalysisData {
     avgViabilityPercent: number;
     totalLiveCells: number;
     totalDeadCells: number;
+    analysisMethod?: 'yolo' | 'channel_fallback' | 'mixed';
+    yoloImagesCount?: number;
+    fallbackImagesCount?: number;
   };
   notes?: string;
 }
@@ -150,7 +197,7 @@ export interface Analysis {
   version: number;
   data_json: MttAnalysisData | FluorescenceAnalysisData;
   viability?: number;
-  ic50?: number;
+  ic50?: number | null;
   status: 'draft' | 'completed' | 'archived';
   created_at: string;
 }

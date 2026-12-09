@@ -142,6 +142,7 @@ export const ExperimentInfoSection: React.FC<{
                     <option value="µM">µM</option>
                     <option value="nM">nM</option>
                     <option value="mM">mM</option>
+                    <option value="µg/mL">µg/mL</option>
                     <option value="mg/mL">mg/mL</option>
                   </select>
                 </div>
