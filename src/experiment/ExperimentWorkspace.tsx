@@ -290,7 +290,7 @@ export const ExperimentWorkspace: React.FC<ExperimentWorkspaceProps> = ({
         <main className="flex-1 overflow-y-auto p-6">
           {activeSection === 'overview' && (
             <div className="space-y-6">
-              <div className="flex border-b border-slate-200 gap-6 text-xs font-bold font-mono text-[#8da494] pb-1 no-print">
+              <div className="flex flex-wrap border-b border-slate-200 gap-x-6 gap-y-2 text-xs font-bold font-mono text-[#8da494] pb-1 no-print">
                 {[
                   { id: 'summary', label: 'SUMMARY' },
                   { id: 'metadata', label: 'METADATA SHEET' },
