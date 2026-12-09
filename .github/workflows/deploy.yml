@@ -491,7 +491,11 @@ jobs:
       - name: Upload Web Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages
           path: dist
+
+      - name: Wait for GitHub Pages artifact indexing
+        run: sleep 15
 
       - name: Deploy Web Application to GitHub Pages
         id: deployment
