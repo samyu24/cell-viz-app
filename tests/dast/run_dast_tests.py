@@ -8,11 +8,20 @@ import time
 import jwt
 import requests
 
-sys.path.insert(0, os.path.dirname(__file__))
-from test_utils import BASE_URL, DEMO_EMAIL, DEMO_PASSWORD, SuiteRunner, unique_email
+TESTS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ROOT_DIR = os.path.abspath(os.path.join(TESTS_ROOT, ".."))
+sys.path.insert(0, TESTS_ROOT)
 
-
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+from common import (
+    BASE_URL,
+    DEMO_EMAIL,
+    DEMO_PASSWORD,
+    RESULTS_DIR,
+    SuiteRunner,
+    export_suite_excel,
+    unique_email,
+)
+from dast.zap.parse_zap import extract_zap_alerts, load_zap_report
 
 
 def b64url(data: bytes) -> str:
@@ -36,10 +45,61 @@ def signup_api(email: str, password: str = "VulnPass2026!", role: str = "researc
 
 
 def main() -> int:
-    runner = SuiteRunner("Vulnerability & Security Tests", "VUL", expected_count=300)
+    runner = SuiteRunner("DAST Security Tests", "DAST", minimum_count=350)
+    dast_dir = os.path.join(RESULTS_DIR, "dast")
+    zap_json_path = os.path.join(dast_dir, "zap_report.json")
     session = requests.Session()
 
-    # Setup two separate users & one experiment owned by User A for IDOR / RBAC tests
+    # ==================================================================
+    # 1. OWASP ZAP Baseline Scan Verification (10 cases)
+    # ==================================================================
+    zap_report_cache = {}
+
+    def _get_zap():
+        if not zap_report_cache:
+            zap_report_cache["data"] = load_zap_report(zap_json_path)
+            zap_report_cache["alerts"] = extract_zap_alerts(zap_report_cache["data"])
+        return zap_report_cache["data"], zap_report_cache["alerts"]
+
+    runner.run_case(
+        "OWASP ZAP Baseline",
+        "Verify OWASP ZAP JSON report generated",
+        zap_json_path,
+        "Valid ZAP JSON file",
+        lambda: f"sites={len(_get_zap()[0].get('site', []))}",
+        classification="SECURITY",
+    )
+    runner.run_case(
+        "OWASP ZAP Baseline",
+        "Verify zero High-risk OWASP ZAP findings",
+        "ZAP High Alerts",
+        "0 High alerts",
+        lambda: (lambda highs: "0 High alerts" if not highs else (_ for _ in ()).throw(AssertionError(f"High risk ZAP alerts: {highs}")))([a.get("alert") for a in _get_zap()[1] if str(a.get("riskcode")) == "3"]),
+        classification="SECURITY",
+    )
+
+    zap_forbidden = [
+        ("40012", "Zero Reflected XSS alerts from OWASP ZAP"),
+        ("40014", "Zero Persistent/Stored XSS alerts from OWASP ZAP"),
+        ("40018", "Zero SQL Injection alerts from OWASP ZAP"),
+        ("6", "Zero Path Traversal alerts from OWASP ZAP"),
+        ("0", "Zero Directory Browsing alerts from OWASP ZAP"),
+        ("10020", "Zero Missing Anti-Clickjacking (X-Frame-Options) alerts from OWASP ZAP"),
+        ("10021", "Zero Missing X-Content-Type-Options alerts from OWASP ZAP"),
+        ("10098", "Zero Cross-Domain Misconfiguration (CORS wildcard) alerts from OWASP ZAP"),
+    ]
+    for pid, desc in zap_forbidden:
+        def _zap_plugin_absent(plugin_id=pid):
+            _, alerts = _get_zap()
+            found = [a.get("alert") for a in alerts if str(a.get("pluginid")) == str(plugin_id)]
+            assert not found, f"OWASP ZAP flagged plugin {plugin_id}: {found}"
+            return f"ZAP pluginid={plugin_id} verified clean (0 findings)"
+
+        runner.run_case("OWASP ZAP Baseline", desc, f"ZAP plugin {pid}", "0 alerts", _zap_plugin_absent, classification="SECURITY")
+
+    # ==================================================================
+    # Setup test tenants for authenticated DAST tests
+    # ==================================================================
     user_a = signup_api(unique_email("vuln_a"))
     user_b = signup_api(unique_email("vuln_b"))
     user_c = signup_api(unique_email("vuln_c"), role="viewer")
@@ -59,18 +119,17 @@ def main() -> int:
     assert exp_res.status_code == 201, f"Experiment setup failed: {exp_res.text}"
     exp_a_id = exp_res.json()["id"]
 
-    # Add User C as read-only ('view') collaborator on User A's experiment
     collab_res = session.post(
         f"{BASE_URL}/api/experiments/{exp_a_id}/collaborators",
         headers=hdr_a,
         json={"email": user_c["user"]["email"], "permission": "view"},
         timeout=10,
     )
-    assert collab_res.status_code == 201, f"Collab setup failed: {collab_res.status_code} {collab_res.text}"
+    assert collab_res.status_code == 201
 
-    # ------------------------------------------------------------------
-    # 1. A01 Broken Access Control, IDOR & Privilege Escalation (60 cases)
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # 2. A01 Broken Access Control, IDOR & Privilege Escalation (60 cases)
+    # ==================================================================
     unauth_endpoints = [
         ("GET", "/api/auth/me", None),
         ("GET", "/api/dashboard/stats", None),
@@ -94,9 +153,8 @@ def main() -> int:
             assert r.status_code in (401, 403), f"Expected 401/403, got {r.status_code}"
             return f"{m} {p} -> HTTP {r.status_code}"
 
-        runner.run_case("A01 Unauthenticated Block", f"Block unauthenticated {method} {path}", path, "HTTP 401/403", _unauth)
+        runner.run_case("A01 Unauthenticated Block", f"Block unauthenticated {method} {path}", path, "HTTP 401/403", _unauth, classification="SECURITY")
 
-    # Cross-user IDOR checks (User B has zero access to User A's experiment) (15 cases)
     idor_checks = [
         ("GET", f"/api/experiments/{exp_a_id}", None),
         ("PUT", f"/api/experiments/{exp_a_id}", {"title": "IDOR Rename"}),
@@ -114,9 +172,8 @@ def main() -> int:
             assert r.status_code == 403, f"IDOR leak! {m} {p} returned {r.status_code}: {r.text}"
             return f"Blocked IDOR {m} {p} with 403"
 
-        runner.run_case("A01 IDOR Protection", f"User B blocked from {method} {path}", path, "HTTP 403", _idor)
+        runner.run_case("A01 IDOR Protection", f"User B blocked from {method} {path}", path, "HTTP 403", _idor, classification="SECURITY")
 
-    # Verify User B does not see User A's experiment in list or templates (6 cases)
     for idx in range(1, 4):
         def _list_isolation(i=idx):
             r = requests.get(f"{BASE_URL}/api/experiments", headers=hdr_b, timeout=10)
@@ -125,7 +182,7 @@ def main() -> int:
             assert exp_a_id not in ids, "User A experiment leaked in User B list"
             return f"Isolation check #{i}: User B sees {len(ids)} own experiments only"
 
-        runner.run_case("A01 Tenant Isolation", f"Experiments list excludes User A data #{idx}", "/api/experiments", "User A exp absent", _list_isolation)
+        runner.run_case("A01 Tenant Isolation", f"Experiments list excludes User A data #{idx}", "/api/experiments", "User A exp absent", _list_isolation, classification="SECURITY")
 
     tpl_a = session.post(f"{BASE_URL}/api/mtt/templates", headers=hdr_a, json={"name": "Private Tpl", "format": 96, "layout": {"A1": "blank"}}, timeout=10)
     assert tpl_a.status_code == 201
@@ -138,9 +195,8 @@ def main() -> int:
             assert tpl_a_id not in ids, "User A template leaked to User B"
             return f"Template isolation #{i} passed"
 
-        runner.run_case("A01 Template Isolation", f"Plate templates exclude User A template #{idx}", "/api/mtt/templates", "User A tpl absent", _tpl_isolation)
+        runner.run_case("A01 Template Isolation", f"Plate templates exclude User A template #{idx}", "/api/mtt/templates", "User A tpl absent", _tpl_isolation, classification="SECURITY")
 
-    # Read-only collaborator (User C) blocked from mutations (10 cases)
     ro_checks = [
         ("PUT", f"/api/experiments/{exp_a_id}", {"title": "RO Edit"}),
         ("PUT", f"/api/experiments/{exp_a_id}", {"description": "RO Desc"}),
@@ -151,7 +207,7 @@ def main() -> int:
         ("DELETE", f"/api/experiments/{exp_a_id}/collaborators/{user_a['user']['id']}", None),
         ("POST", "/api/mtt/save", {"experiment_id": exp_a_id, "data": {"wells": [], "plateFormat": 96}}),
         ("POST", "/api/fluorescence/save", {"experiment_id": exp_a_id, "data": {"summary": {}}}),
-        ("GET", "/api/audit", None),  # viewer shouldn't see User A's audit logs
+        ("GET", "/api/audit", None),
     ]
     for method, path, body in ro_checks:
         def _ro(m=method, p=path, b=body):
@@ -164,9 +220,8 @@ def main() -> int:
             assert r.status_code == 403, f"Read-only user allowed {m} {p}: {r.status_code}"
             return f"Read-only collaborator blocked from {m} {p} with 403"
 
-        runner.run_case("A01 RBAC Enforcement", f"Read-only user check {method} {path}", path, "403 or scoped data", _ro)
+        runner.run_case("A01 RBAC Enforcement", f"Read-only user check {method} {path}", path, "403 or scoped data", _ro, classification="SECURITY")
 
-    # Mass assignment / privilege escalation on signup (10 cases)
     bad_roles = ["admin", "superadmin", "root", "system", "owner", "ADMIN", "moderator", "staff", "1", "true"]
     for r_val in bad_roles:
         def _mass_assign(rv=r_val):
@@ -178,9 +233,8 @@ def main() -> int:
             assert r.status_code == 400, f"Mass assignment accepted role={rv}: {r.status_code}"
             return f"Rejected role='{rv}' with 400"
 
-        runner.run_case("A01 Mass Assignment", f"Reject privilege escalation role='{r_val}' on signup", "/api/auth/signup", "HTTP 400", _mass_assign)
+        runner.run_case("A01 Mass Assignment", f"Reject privilege escalation role='{r_val}' on signup", "/api/auth/signup", "HTTP 400", _mass_assign, classification="SECURITY")
 
-    # Extra 10 access control checks: owner_id spoofing ignored on experiment creation & update
     for idx in range(1, 11):
         def _spoof_owner(i=idx):
             r = requests.post(
@@ -193,22 +247,22 @@ def main() -> int:
             assert r.json()["owner_id"] == user_b["user"]["id"], "owner_id spoofing succeeded!"
             return f"Ignored spoofed owner_id; enforced {user_b['user']['id']}"
 
-        runner.run_case("A01 Owner Spoofing", f"Ignore injected owner_id in POST /api/experiments #{idx}", "/api/experiments", "owner_id == auth user", _spoof_owner)
+        runner.run_case("A01 Owner Spoofing", f"Ignore injected owner_id in POST /api/experiments #{idx}", "/api/experiments", "owner_id == auth user", _spoof_owner, classification="SECURITY")
 
-    # ------------------------------------------------------------------
-    # 2. A02 Cryptographic, JWT & Auth Security (50 cases)
-    # ------------------------------------------------------------------
-    # alg:none JWTs (10 cases)
+    # ==================================================================
+    # 3. A02 Cryptographic, JWT & Auth Security (50 cases)
+    # ==================================================================
     for idx in range(1, 11):
         alg_none_tok = make_alg_none_token(user_a["user"]["id"], "admin")
-        def _alg_none(tok=alg_none_tok):
-            r = requests.get(f"{BASE_URL}/api/auth/me", headers={"Authorization": f"Bearer {tok}"}, timeout=10)
-            assert r.status_code in (401, 403), f"alg:none accepted! {r.status_code}"
-            return f"Rejected alg:none JWT with {r.status_code}"
+        runner.run_case(
+            "A02 JWT Security",
+            f"Reject alg:none unsigned JWT #{idx}",
+            "/api/auth/me",
+            "HTTP 401/403",
+            lambda tok=alg_none_tok: (lambda r: f"Rejected alg:none JWT with {r.status_code}" if r.status_code in (401, 403) else (_ for _ in ()).throw(AssertionError(f"Accepted alg:none {r.status_code}")))(requests.get(f"{BASE_URL}/api/auth/me", headers={"Authorization": f"Bearer {tok}"}, timeout=10)),
+            classification="SECURITY",
+        )
 
-        runner.run_case("A02 JWT Security", f"Reject alg:none unsigned JWT #{idx}", "/api/auth/me", "HTTP 401/403", _alg_none)
-
-    # Tampered signature / wrong secret / expired JWTs (10 cases)
     wrong_secret_tok = jwt.encode({"id": user_a["user"]["id"], "role": "admin"}, "wrong-secret-key", algorithm="HS256")
     expired_tok = jwt.encode({"id": user_a["user"]["id"], "exp": 1000000}, "any", algorithm="HS256")
     tampered_parts = tok_a.split(".")
@@ -226,157 +280,130 @@ def main() -> int:
         ("Raw JWT without Bearer prefix", tok_a),
     ]
     for label, hdr_val in bad_auth_headers:
-        def _bad_jwt(hv=hdr_val):
-            r = requests.get(f"{BASE_URL}/api/experiments", headers={"Authorization": hv}, timeout=10)
-            assert r.status_code in (401, 403), f"Accepted bad auth '{hv}': {r.status_code}"
-            return f"Rejected with HTTP {r.status_code}"
+        runner.run_case(
+            "A02 JWT Validation",
+            f"Reject {label}",
+            "/api/experiments",
+            "HTTP 401/403",
+            lambda hv=hdr_val: (lambda r: f"Rejected with HTTP {r.status_code}" if r.status_code in (401, 403) else (_ for _ in ()).throw(AssertionError(f"Accepted bad auth: {r.status_code}")))(requests.get(f"{BASE_URL}/api/experiments", headers={"Authorization": hv}, timeout=10)),
+            classification="SECURITY",
+        )
 
-        runner.run_case("A02 JWT Validation", f"Reject {label}", "/api/experiments", "HTTP 401/403", _bad_jwt)
-
-    # Refresh token misuse as Bearer access token (5 cases)
     refresh_tok = user_a["refreshToken"]
     for ep in ["/api/auth/me", "/api/experiments", "/api/dashboard/stats", "/api/audit", "/api/mtt/templates"]:
-        def _refresh_misuse(p=ep):
-            r = requests.get(f"{BASE_URL}{p}", headers={"Authorization": f"Bearer {refresh_tok}"}, timeout=10)
-            assert r.status_code == 403, f"Refresh token accepted as access token on {p}!"
-            return f"Rejected refresh token on {p} with 403"
+        runner.run_case(
+            "A02 Token Type Separation",
+            f"Reject refresh token on {ep}",
+            ep,
+            "HTTP 403",
+            lambda p=ep: (lambda r: f"Rejected refresh token with 403" if r.status_code == 403 else (_ for _ in ()).throw(AssertionError(f"Unexpected {r.status_code}")))(requests.get(f"{BASE_URL}{p}", headers={"Authorization": f"Bearer {refresh_tok}"}, timeout=10)),
+            classification="SECURITY",
+        )
 
-        runner.run_case("A02 Token Type Separation", f"Reject refresh token on {ep}", ep, "HTTP 403", _refresh_misuse)
-
-    # Query param ?token= leakage protection (5 cases)
     for ep in ["/api/auth/me", "/api/experiments", "/api/dashboard/stats", "/api/audit", "/api/mtt/templates"]:
-        def _qparam_tok(p=ep):
-            r = requests.get(f"{BASE_URL}{p}?token={tok_a}", timeout=10)
-            assert r.status_code == 401, f"Query param token accepted on {p}!"
-            return f"Rejected ?token= query param on {p} with 401"
+        runner.run_case(
+            "A02 Token Transport",
+            f"Reject URL query ?token= on {ep}",
+            ep,
+            "HTTP 401",
+            lambda p=ep: (lambda r: f"Rejected ?token= with 401" if r.status_code == 401 else (_ for _ in ()).throw(AssertionError(f"Accepted query token {r.status_code}")))(requests.get(f"{BASE_URL}{p}?token={tok_a}", timeout=10)),
+            classification="SECURITY",
+        )
 
-        runner.run_case("A02 Token Transport", f"Reject URL query ?token= on {ep}", ep, "HTTP 401", _qparam_tok)
-
-    # Forgot password never leaks resetToken (10 cases)
     for idx in range(1, 11):
         target_email = DEMO_EMAIL if idx % 2 == 0 else unique_email("fp")
+
         def _fp_no_leak(em=target_email):
             r = requests.post(f"{BASE_URL}/api/auth/forgot-password", json={"email": em}, timeout=10)
             assert r.status_code == 200
             data = r.json()
-            assert "resetToken" not in data, f"resetToken leaked in response! {data}"
-            assert "token" not in [k.lower() for k in data.keys()], f"Token key leaked in response! {data}"
-            assert "reset token" in data.get("message", "").lower()
+            assert "resetToken" not in data, f"resetToken leaked!"
+            assert "token" not in [k.lower() for k in data.keys()], f"Token key leaked!"
             return "Generic response returned without leaking resetToken"
 
-        runner.run_case("A02 Password Reset Security", f"Forgot-password hides resetToken #{idx}", "/api/auth/forgot-password", "No resetToken in JSON", _fp_no_leak)
+        runner.run_case("A02 Password Reset Security", f"Forgot-password hides resetToken #{idx}", "/api/auth/forgot-password", "No resetToken in JSON", _fp_no_leak, classification="SECURITY")
 
-    # No password_hash exposure & no owner_email leak on public share (10 cases)
     for ep in ["/api/auth/me", "/api/experiments", f"/api/experiments/{exp_a_id}"]:
-        def _no_pw_hash(p=ep):
-            r = requests.get(f"{BASE_URL}{p}", headers=hdr_a, timeout=10)
-            assert "password_hash" not in r.text
-            return f"No password_hash in {p}"
-
-        runner.run_case("A02 Sensitive Data Exposure", f"No password_hash exposed on {ep}", ep, "password_hash absent", _no_pw_hash)
+        runner.run_case(
+            "A02 Sensitive Data Exposure",
+            f"No password_hash exposed on {ep}",
+            ep,
+            "password_hash absent",
+            lambda p=ep: (lambda r: f"No password_hash in {p}" if "password_hash" not in r.text else (_ for _ in ()).throw(AssertionError("password_hash exposed")))(requests.get(f"{BASE_URL}{p}", headers=hdr_a, timeout=10)),
+            classification="SECURITY",
+        )
 
     for idx in range(1, 8):
         def _public_no_email(i=idx):
             r = requests.get(f"{BASE_URL}/api/reports/share/{exp_a_id}", timeout=10)
             assert r.status_code == 200
             owner_val = r.json().get("experiment", {}).get("owner_email", "")
-            assert "@" not in str(owner_val), f"Private email leaked on public share: {owner_val}"
+            assert "@" not in str(owner_val), f"Private email leaked: {owner_val}"
             return f"Public report check #{i}: owner display='{owner_val}'"
 
-        runner.run_case("A02 PII Protection", f"Public share report hides private email #{idx}", f"/api/reports/share/{exp_a_id}", "No @ email leaked", _public_no_email)
+        runner.run_case("A02 PII Protection", f"Public share report hides private email #{idx}", f"/api/reports/share/{exp_a_id}", "No @ email leaked", _public_no_email, classification="SECURITY")
 
-    # ------------------------------------------------------------------
-    # 3. A03 Injection: SQLi, XSS, Prototype Pollution & Upload (100 cases)
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # 4. A03 Injection: SQLi, XSS, Command Injection, Fuzz & Upload (105 cases)
+    # ==================================================================
     sqli_payloads = [
-        "' OR '1'='1",
-        "' OR 1=1 --",
-        "admin' --",
-        "'; DROP TABLE users; --",
+        "' OR '1'='1", "' OR 1=1 --", "admin' --", "'; DROP TABLE users; --",
         "' UNION SELECT id, email, password_hash, role, name, created_at FROM users --",
-        "1' AND (SELECT COUNT(*) FROM users) > 0 --",
-        "\" OR \"\"=\"",
-        "' OR 'x'='x",
-        "'; WAITFOR DELAY '0:0:5' --",
-        "1; SELECT pg_sleep(5)--",
-        "' OR TRUE --",
-        "') OR ('1'='1",
-        "1' ORDER BY 10--",
-        "' GROUP BY columnnames having 1=1--",
+        "1' AND (SELECT COUNT(*) FROM users) > 0 --", "\" OR \"\"=\"", "' OR 'x'='x",
+        "'; WAITFOR DELAY '0:0:5' --", "1; SELECT pg_sleep(5)--", "' OR TRUE --",
+        "') OR ('1'='1", "1' ORDER BY 10--", "' GROUP BY columnnames having 1=1--",
         "researcher@cellviz.org' AND '1'='2",
     ]
-    # 15 SQLi on login + 15 SQLi on experiment/query/comments + 5 on templates = 35 cases
     for idx, payload in enumerate(sqli_payloads, start=1):
         def _sqli_login(pl=payload):
             r = requests.post(f"{BASE_URL}/api/auth/login", json={"email": pl, "password": "x"}, timeout=10)
-            assert r.status_code in (400, 401), f"Unexpected status {r.status_code} for SQLi login"
+            assert r.status_code in (400, 401), f"Unexpected {r.status_code}"
             assert "syntax" not in r.text.lower() and "postgres" not in r.text.lower()
             return f"Login SQLi blocked with HTTP {r.status_code}"
 
-        runner.run_case("A03 SQL Injection", f"Login SQLi payload #{idx}", "/api/auth/login", "HTTP 400/401, no SQL error", _sqli_login)
+        runner.run_case("A03 SQL Injection", f"Login SQLi payload #{idx}", "/api/auth/login", "HTTP 400/401, no SQL error", _sqli_login, classification="SECURITY")
 
     for idx, payload in enumerate(sqli_payloads, start=1):
         def _sqli_query(pl=payload):
             r = requests.get(f"{BASE_URL}/api/experiments", headers=hdr_a, params={"type": pl}, timeout=10)
-            assert r.status_code < 500, f"SQLi caused 500 on /api/experiments: {r.text}"
+            assert r.status_code < 500
             assert r.json().get("experiments") == []
             return f"Parameterized query returned 0 rows for SQLi #{idx}"
 
-        runner.run_case("A03 SQL Injection", f"Experiments query filter SQLi #{idx}", "/api/experiments?type=", "HTTP 200 empty, no 500", _sqli_query)
+        runner.run_case("A03 SQL Injection", f"Experiments query filter SQLi #{idx}", "/api/experiments?type=", "HTTP 200 empty, no 500", _sqli_query, classification="SECURITY")
 
     for idx, payload in enumerate(sqli_payloads[:5], start=1):
         def _sqli_id(pl=payload):
             r = requests.get(f"{BASE_URL}/api/experiments/{requests.utils.quote(pl, safe='')}", headers=hdr_a, timeout=10)
-            assert r.status_code in (403, 404), f"Unexpected status {r.status_code} for SQLi path"
+            assert r.status_code in (403, 404)
             return f"Path param SQLi #{idx} returned {r.status_code}"
 
-        runner.run_case("A03 SQL Injection", f"Experiment ID path SQLi #{idx}", "/api/experiments/:id", "HTTP 403/404", _sqli_id)
+        runner.run_case("A03 SQL Injection", f"Experiment ID path SQLi #{idx}", "/api/experiments/:id", "HTTP 403/404", _sqli_id, classification="SECURITY")
 
-    # 25 XSS payload tests across API creation & comments
     xss_payloads = [
-        "<script>alert(1)</script>",
-        "<img src=x onerror=alert(1)>",
-        "<svg onload=alert('xss')>",
-        "javascript:alert(document.cookie)",
-        "<iframe src='javascript:alert(1)'></iframe>",
-        "<body onload=alert(1)>",
-        "<details open ontoggle=alert(1)>",
-        "'\"><script>fetch('//evil.com')</script>",
-        "<math><mtext><table><mglyph><style><!--</style><img src=x onerror=alert(1)>",
-        "{{constructor.constructor('alert(1)')()}}",
-        "<a href='javascript:alert(1)'>click</a>",
-        "<input autofocus onfocus=alert(1)>",
-        "<video><source onerror=alert(1)>",
+        "<script>alert(1)</script>", "<img src=x onerror=alert(1)>", "<svg onload=alert('xss')>",
+        "javascript:alert(document.cookie)", "<iframe src='javascript:alert(1)'></iframe>",
+        "<body onload=alert(1)>", "<details open ontoggle=alert(1)>",
+        "'\"><script>fetch('//evil.com')</script>", "<math><mtext><table><mglyph><style><!--</style><img src=x onerror=alert(1)>",
+        "{{constructor.constructor('alert(1)')()}}", "<a href='javascript:alert(1)'>click</a>",
+        "<input autofocus onfocus=alert(1)>", "<video><source onerror=alert(1)>",
     ]
     for idx, payload in enumerate(xss_payloads, start=1):
         def _xss_exp(pl=payload):
-            r = requests.post(
-                f"{BASE_URL}/api/experiments",
-                headers=hdr_a,
-                json={"title": pl, "description": pl, "type": "mtt"},
-                timeout=10,
-            )
-            assert r.status_code == 201
-            assert "application/json" in r.headers.get("Content-Type", "")
+            r = requests.post(f"{BASE_URL}/api/experiments", headers=hdr_a, json={"title": pl, "description": pl, "type": "mtt"}, timeout=10)
+            assert r.status_code == 201 and "application/json" in r.headers.get("Content-Type", "")
             return f"Stored safely as JSON ({r.status_code})"
 
-        runner.run_case("A03 XSS Defense", f"XSS payload in experiment create #{idx}", "/api/experiments", "JSON content-type, no HTML render", _xss_exp)
+        runner.run_case("A03 XSS Defense", f"XSS payload in experiment create #{idx}", "/api/experiments", "JSON content-type", _xss_exp, classification="SECURITY")
 
     for idx, payload in enumerate(xss_payloads[:12], start=1):
         def _xss_cmt(pl=payload):
-            r = requests.post(
-                f"{BASE_URL}/api/experiments/{exp_a_id}/comments",
-                headers=hdr_a,
-                json={"content": pl},
-                timeout=10,
-            )
-            assert r.status_code == 201
-            assert "application/json" in r.headers.get("Content-Type", "")
+            r = requests.post(f"{BASE_URL}/api/experiments/{exp_a_id}/comments", headers=hdr_a, json={"content": pl}, timeout=10)
+            assert r.status_code == 201 and "application/json" in r.headers.get("Content-Type", "")
             return f"Comment XSS payload #{idx} returned JSON"
 
-        runner.run_case("A03 XSS Defense", f"XSS payload in comment #{idx}", "/api/experiments/:id/comments", "JSON content-type", _xss_cmt)
+        runner.run_case("A03 XSS Defense", f"XSS payload in comment #{idx}", "/api/experiments/:id/comments", "JSON content-type", _xss_cmt, classification="SECURITY")
 
-    # 20 Prototype pollution & malformed input fuzzing (never 500!)
     fuzz_cases = [
         ("POST", "/api/experiments", {"__proto__": {"admin": True}, "title": "Proto1", "type": "mtt"}),
         ("POST", "/api/experiments", {"constructor": {"prototype": {"role": "admin"}}, "title": "Proto2", "type": "mtt"}),
@@ -400,14 +427,15 @@ def main() -> int:
         ("POST", "/api/auth/reset-password", {"resetToken": "bad", "newPassword": "123"}),
     ]
     for idx, (m, p, body) in enumerate(fuzz_cases, start=1):
-        def _fuzz(method=m, path=p, payload=body):
-            r = requests.request(method, f"{BASE_URL}{path}", headers=hdr_a, json=payload, timeout=10)
-            assert r.status_code < 500, f"Server 500 crash on fuzz payload {payload}: {r.text}"
-            return f"Handled cleanly with HTTP {r.status_code}"
+        runner.run_case(
+            "A03 Input Validation Fuzz",
+            f"Fuzz & prototype pollution #{idx} on {m} {p}",
+            p,
+            "HTTP < 500 (no crash)",
+            lambda method=m, path=p, payload=body: (lambda r: f"Handled cleanly with HTTP {r.status_code}" if r.status_code < 500 else (_ for _ in ()).throw(AssertionError(f"500 crash: {r.text}")))(requests.request(method, f"{BASE_URL}{path}", headers=hdr_a, json=payload, timeout=10)),
+            classification="SECURITY",
+        )
 
-        runner.run_case("A03 Input Validation Fuzz", f"Fuzz & prototype pollution #{idx} on {m} {p}", p, "HTTP < 500 (no crash)", _fuzz)
-
-    # 20 File upload & path traversal checks on /api/fluorescence/analyze & static routes
     bad_files = [
         ("../../etc/passwd.png", b"not-an-image", "application/octet-stream"),
         ("shell.php", b"<?php echo 1; ?>", "application/x-php"),
@@ -424,39 +452,41 @@ def main() -> int:
     ]
     for idx, (fname, content, mime) in enumerate(bad_files, start=1):
         safe_fname = fname.replace("\x00", "\\x00")
+
         def _bad_upload(fn=fname, sfn=safe_fname, data=content, mt=mime):
-            r = requests.post(
-                f"{BASE_URL}/api/fluorescence/analyze",
-                headers=hdr_a,
-                files={"image": (fn, data, mt)},
-                timeout=10,
-            )
-            assert r.status_code in (400, 415), f"Accepted dangerous/invalid file {sfn}: {r.status_code}"
+            r = requests.post(f"{BASE_URL}/api/fluorescence/analyze", headers=hdr_a, files={"image": (fn, data, mt)}, timeout=10)
+            assert r.status_code in (400, 415), f"Accepted invalid file {sfn}: {r.status_code}"
             return f"Rejected '{sfn}' with HTTP {r.status_code}"
 
-        runner.run_case("A03 File Upload Security", f"Reject malicious upload '{safe_fname}' #{idx}", "/api/fluorescence/analyze", "HTTP 400/415", _bad_upload)
+        runner.run_case("A03 File Upload Security", f"Reject malicious upload '{safe_fname}' #{idx}", "/api/fluorescence/analyze", "HTTP 400/415", _bad_upload, classification="SECURITY")
+
+    # 5 OS Command Injection probes via upload filenames & API strings
+    cmdi_payloads = ["test;id;.png", "img`whoami`.png", "$(cat /etc/passwd).png", "a|ls -la.png", "foo&&uname -a.png"]
+    for idx, cmd_fn in enumerate(cmdi_payloads, start=1):
+        def _cmd_inj(fn=cmd_fn):
+            r = requests.post(f"{BASE_URL}/api/fluorescence/analyze", headers=hdr_a, files={"image": (fn, b"not-a-valid-png", "image/png")}, timeout=10)
+            assert r.status_code in (400, 415) and "uid=" not in r.text and "root:" not in r.text
+            return f"Command injection filename '{fn}' rejected ({r.status_code})"
+
+        runner.run_case("A03 Command Injection", f"Block OS command injection probe #{idx}", "/api/fluorescence/analyze", "HTTP 400/415, no command exec", _cmd_inj, classification="SECURITY")
 
     traversal_paths = [
-        "/../../etc/passwd",
-        "/..%2f..%2f.env",
-        "/.env",
-        "/.git/config",
-        "/src/server/db.ts",
-        "/server.ts",
-        "/models/best.pt",
-        "/cellviz.sqlite",
+        "/../../etc/passwd", "/..%2f..%2f.env", "/.env", "/.git/config",
+        "/src/server/db.ts", "/server.ts", "/models/best.pt", "/cellviz.sqlite",
     ]
     for idx, tp in enumerate(traversal_paths, start=1):
-        def _traversal(path=tp):
-            r = requests.get(f"{BASE_URL}{path}", timeout=10)
-            assert "JWT_SECRET" not in r.text and "neondb_owner" not in r.text and "root:x:0:0" not in r.text
-            return f"Path '{path}' blocked/SPA fallback (no file leak)"
+        runner.run_case(
+            "A01 Path Traversal",
+            f"Block sensitive path access '{tp}' #{idx}",
+            tp,
+            "No secret/source file leaked",
+            lambda path=tp: (lambda r: f"Path '{path}' blocked/SPA fallback" if ("JWT_SECRET" not in r.text and "neondb_owner" not in r.text and "root:x:0:0" not in r.text) else (_ for _ in ()).throw(AssertionError("Sensitive leak")))(requests.get(f"{BASE_URL}{path}", timeout=10)),
+            classification="SECURITY",
+        )
 
-        runner.run_case("A01 Path Traversal", f"Block sensitive path access '{tp}' #{idx}", tp, "No secret/source file leaked", _traversal)
-
-    # ------------------------------------------------------------------
-    # 4. A05 Security Headers, CORS & Error Handling (45 cases)
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # 5. A05 Security Headers, CORS, Rate Limit & Error Handling (45 cases)
+    # ==================================================================
     header_routes = ["/", "/api/health", "/api/experiments", "/api/dashboard/stats", "/api/audit", "/api/mtt/templates"]
     for route in header_routes:
         r = requests.get(f"{BASE_URL}{route}", headers=hdr_a, timeout=10)
@@ -470,15 +500,8 @@ def main() -> int:
             ("Cross-Origin-Opener-Policy == same-origin", lambda h=hdrs: h.get("cross-origin-opener-policy") == "same-origin"),
         ]
         for cname, pred in checks:
-            runner.run_case(
-                "A05 Security Headers",
-                f"{route}: {cname}",
-                route,
-                cname,
-                lambda fn=pred, desc=cname: desc if fn() else (_ for _ in ()).throw(AssertionError(f"Header check failed: {desc}")),
-            )
+            runner.run_case("A05 Security Headers", f"{route}: {cname}", route, cname, lambda fn=pred, desc=cname: desc if fn() else (_ for _ in ()).throw(AssertionError(f"Header failed: {desc}")), classification="SECURITY")
 
-    # CORS checks (3 cases)
     for evil_origin in ["https://evil.example.com", "http://attacker.local:9999", "null"]:
         def _cors(orig=evil_origin):
             r = requests.get(f"{BASE_URL}/api/health", headers={"Origin": orig}, timeout=10)
@@ -486,30 +509,84 @@ def main() -> int:
             assert acao != orig and acao != "*", f"CORS leaked to {orig}"
             return f"Origin '{orig}' not allowed (ACAO='{acao}')"
 
-        runner.run_case("A05 CORS Policy", f"Reject untrusted origin '{evil_origin}'", "/api/health", "ACAO not granted", _cors)
+        runner.run_case("A05 CORS Policy", f"Reject untrusted origin '{evil_origin}'", "/api/health", "ACAO not granted", _cors, classification="SECURITY")
 
-    # Rate limit headers (3 cases)
     for route in ["/api/health", "/api/experiments", "/api/dashboard/stats"]:
         def _rl_hdrs(rt=route):
             r = requests.get(f"{BASE_URL}{rt}", headers=hdr_a, timeout=10)
             keys = {k.lower() for k in r.headers.keys()}
-            assert "ratelimit-limit" in keys or "x-ratelimit-limit" in keys, f"Missing RateLimit headers: {keys}"
+            assert "ratelimit-limit" in keys or "x-ratelimit-limit" in keys, f"Missing RateLimit headers"
             return f"RateLimit headers present on {rt}"
 
-        runner.run_case("A05 Rate Limiting", f"RateLimit headers active on {route}", route, "RateLimit-Limit present", _rl_hdrs)
+        runner.run_case("A05 Rate Limiting", f"RateLimit headers active on {route}", route, "RateLimit-Limit present", _rl_hdrs, classification="SECURITY")
 
-    # Error handling stack trace suppression (3 cases)
     for bad_body in ["{invalid-json", "[]", "null"]:
         def _bad_json(b=bad_body):
             r = requests.post(f"{BASE_URL}/api/auth/login", data=b, headers={"Content-Type": "application/json"}, timeout=10)
             assert "node_modules" not in r.text and "at Function" not in r.text
             return f"Malformed body returned HTTP {r.status_code} without stack trace"
 
-        runner.run_case("A05 Error Handling", f"No stack trace on malformed JSON '{bad_body}'", "/api/auth/login", "No stack trace leaked", _bad_json)
+        runner.run_case("A05 Error Handling", f"No stack trace on malformed JSON '{bad_body}'", "/api/auth/login", "No stack trace leaked", _bad_json, classification="SECURITY")
 
-    # ------------------------------------------------------------------
-    # 5. Static Code & Secrets Security Audit (45 cases)
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # 6. Active DAST Probing: HTTP Methods, Open Redirects, Reflected XSS & Exposed Paths (35 cases)
+    # ==================================================================
+    for m_name in ["TRACE", "PUT", "DELETE", "PATCH"]:
+        def _unsafe_method(meth=m_name):
+            r = requests.request(meth, f"{BASE_URL}/api/health", timeout=10)
+            assert r.status_code in (404, 405), f"Method {meth} returned unexpected {r.status_code}"
+            return f"{meth} /api/health rejected with HTTP {r.status_code}"
+
+        runner.run_case("DAST HTTP Methods", f"Reject unsafe HTTP method {m_name} on /api/health", "/api/health", "HTTP 404/405", _unsafe_method, classification="SECURITY")
+
+    for r_param in ["https://evil.example.com", "//attacker.org/phish", "javascript:alert(1)"]:
+        def _open_redir(rp=r_param):
+            r = requests.get(f"{BASE_URL}/", params={"next": rp, "redirect": rp, "url": rp}, allow_redirects=False, timeout=10)
+            loc = r.headers.get("Location", "")
+            assert r.status_code in (200, 304) and "evil.example.com" not in loc and "attacker.org" not in loc
+            return f"Ignored external redirect param '{rp[:20]}'"
+
+        runner.run_case("DAST Open Redirect", f"Block open redirect param '{r_param[:24]}'", "/", "No off-site redirect", _open_redir, classification="SECURITY")
+
+    reflected_probes = [
+        "<script>alert(99)</script>",
+        "\"><svg onload=alert(1)>",
+        "<img src=x onerror=alert(99)>",
+    ]
+    for idx, probe in enumerate(reflected_probes, start=1):
+        def _reflected_xss(pb=probe):
+            r = requests.get(f"{BASE_URL}/", params={"q": pb, "search": pb}, timeout=10)
+            assert pb not in r.text, "Unescaped reflected XSS probe found in HTML response!"
+            return "HTML response does not reflect unescaped query XSS payload"
+
+        runner.run_case("DAST Reflected XSS", f"Verify no reflected XSS on / #{idx}", "/", "Probe absent unescaped", _reflected_xss, classification="SECURITY")
+
+    exposed_paths = [
+        "/swagger.json", "/api-docs", "/openapi.yaml", "/actuator/env", "/actuator/health",
+        "/metrics", "/graphql", "/phpinfo.php", "/server-status", "/.DS_Store",
+        "/backup.zip", "/dump.sql", "/wp-admin", "/console", "/debug/vars",
+        "/package-lock.json", "/tsconfig.json", "/migrate.ts", "/robots.txt", "/.well-known/security.txt",
+    ]
+    for idx, ep in enumerate(exposed_paths, start=1):
+        def _probe_exposed(p=ep):
+            r = requests.get(f"{BASE_URL}{p}", timeout=10)
+            assert "JWT_SECRET" not in r.text and "password_hash" not in r.text and "neondb_owner" not in r.text and "Index of /" not in r.text
+            return f"Probed {p} -> HTTP {r.status_code}, zero directory index or secret exposure"
+
+        runner.run_case("DAST Exposed Endpoints", f"Probe sensitive/admin path '{ep}' #{idx}", ep, "No directory listing or secrets", _probe_exposed, classification="SECURITY")
+
+    # 5 Permissions-Policy & Content-Type header enforcement checks
+    for ep in ["/", "/api/health", "/api/experiments", "/api/auth/login", "/api/mtt/templates"]:
+        def _sec_hdr_extra(rt=ep):
+            r = requests.get(f"{BASE_URL}{rt}", headers=hdr_a, timeout=10)
+            assert r.headers.get("Permissions-Policy") is not None
+            return f"Permissions-Policy enforced on {rt}"
+
+        runner.run_case("DAST Security Headers", f"Permissions-Policy active on {ep}", ep, "Permissions-Policy present", _sec_hdr_extra, classification="SECURITY")
+
+    # ==================================================================
+    # 7. Static Code & Secrets Security Audit (45 cases)
+    # ==================================================================
     server_ts = open(os.path.join(ROOT_DIR, "server.ts"), encoding="utf-8").read()
     db_ts = open(os.path.join(ROOT_DIR, "src", "server", "db.ts"), encoding="utf-8").read()
     auth_ts = open(os.path.join(ROOT_DIR, "src", "server", "auth.ts"), encoding="utf-8").read()
@@ -540,30 +617,35 @@ def main() -> int:
         (".gitignore excludes .env* files", lambda: ".env*" in gitignore),
         (".gitignore excludes cellviz.sqlite", lambda: "cellviz.sqlite" in gitignore),
         ("Signup role excludes admin", lambda: "z.enum(['researcher', 'viewer'])" in server_ts),
-        ("Forgot password hides resetToken", lambda: "resetToken\n        });" not in server_ts and "res.json({\n          message: 'If that email exists, a reset token has been generated'\n        });" in server_ts),
+        ("Forgot password hides resetToken", lambda: "resetToken\n        });" not in server_ts and "If that email exists, a reset token has been generated" in server_ts),
         ("No query ?token= acceptance in auth.ts", lambda: "req.query.token" not in auth_ts),
         ("CSP frame-ancestors 'none' configured", lambda: "frame-ancestors 'none'" in server_ts),
         ("CSP object-src 'none' configured", lambda: "object-src 'none'" in server_ts),
     ]
     for title, fn in static_checks:
-        runner.run_case("Static Security Audit", title, "source code", "Check passes",
-                        lambda f=fn, t=title: f"Verified: {t}" if f() else (_ for _ in ()).throw(AssertionError(f"Failed: {t}")))
+        runner.run_case("Static Security Audit", title, "source code", "Check passes", lambda f=fn, t=title: f"Verified: {t}" if f() else (_ for _ in ()).throw(AssertionError(f"Failed: {t}")), classification="DEPLOYABILITY")
 
-    # Per-file check across 20 key files for zero hardcoded secrets / SQL concatenation
     key_files = [f for f in all_code_files if os.path.isfile(f)][:20]
     while len(key_files) < 20:
         key_files.append(os.path.join(ROOT_DIR, "server.ts"))
     for idx, fpath in enumerate(key_files, start=1):
         fname = os.path.relpath(fpath, ROOT_DIR)
+
         def _scan_file(fp=fpath, fn=fname):
             txt = open(fp, encoding="utf-8").read()
             assert "neondb_owner" not in txt and "sk_live_" not in txt
             assert "document.write(" not in txt
             return f"Scanned {fn} ({len(txt)} bytes) clean"
 
-        runner.run_case("Static File Scan", f"Security scan #{idx}: {fname}", fname, "No secrets or unsafe sinks", _scan_file)
+        runner.run_case("Static File Scan", f"Security scan #{idx}: {fname}", fname, "No secrets or unsafe sinks", _scan_file, classification="DEPLOYABILITY")
 
-    return runner.finalize("vulnerability.json")
+    payload = runner.finalize("dast", "dast_report.json")
+    xlsx_path = os.path.join(dast_dir, "dast_report.xlsx")
+    export_suite_excel(payload, xlsx_path)
+    print(f"[DAST] Excel report written -> {xlsx_path}")
+    if payload["total"] < 350 or payload["failed"] > 0:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

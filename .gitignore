@@ -10,5 +10,6 @@ coverage/
 __pycache__/
 *.pyc
 test-results/
+reports/
 runs/
 cellviz.sqlite
