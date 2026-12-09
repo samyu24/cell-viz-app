@@ -59,12 +59,16 @@ class MobileBasePage:
         actions.perform()
 
     def w3c_tap_element(self, el) -> None:
-        rect = el.rect
-        cx = int(rect["x"] + rect["width"] / 2)
-        cy = int(rect["y"] + rect["height"] / 2)
+        self.driver.execute_script(
+            "arguments[0].scrollIntoView({block:'center', inline:'center'});", el
+        )
+        cx, cy = self.driver.execute_script(
+            "const r = arguments[0].getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];",
+            el,
+        )
         pointer = PointerInput(interaction.POINTER_TOUCH, "finger")
         actions = ActionBuilder(self.driver, mouse=pointer)
-        actions.pointer_action.move_to_location(max(1, cx), max(1, cy))
+        actions.pointer_action.move_to_location(max(1, int(cx)), max(1, int(cy)))
         actions.pointer_action.pointer_down()
         actions.pointer_action.pause(0.05)
         actions.pointer_action.pointer_up()

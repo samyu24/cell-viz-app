@@ -121,7 +121,7 @@ export const ExperimentsListView: React.FC<ExperimentsListViewProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-1.5 bg-[#eef5f1] p-1 rounded-lg border border-[#d1e0d6] text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-1.5 bg-[#eef5f1] p-1 rounded-lg border border-[#d1e0d6] text-xs font-mono max-w-full">
           <span className="text-[10px] text-[#8da494] px-2 font-bold uppercase">Status:</span>
           {['all', 'In Progress', 'Completed', 'Draft'].map(status => (
             <button

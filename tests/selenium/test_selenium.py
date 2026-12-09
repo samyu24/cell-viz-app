@@ -806,7 +806,7 @@ def main() -> int:
             classification="UI_UX",
             screenshot_fn=shot,
         )
-        mtt_domain_labels = ["Doxorubicin", "HeLa", "96", "Viability", "IC", "Plate", "Save", "Curve"]
+        mtt_domain_labels = ["Doxorubicin", "HeLa", "Absorbance", "Viability", "IC", "Plate", "Save", "Curve"]
         for m_lbl in mtt_domain_labels:
             runner.run_case(
                 "MTT Analysis UI",
@@ -1073,7 +1073,7 @@ def main() -> int:
             screenshot_fn=shot,
         )
 
-        for idx, route in enumerate(["/unknown-route-1", "/admin/nonexistent", "/api/unknown-ui-path"], start=1):
+        for idx, route in enumerate(["/unknown-route-1", "/admin/nonexistent", "/workspace/unknown-tab"], start=1):
             def _spa_fallback(r_path=route):
                 driver.get(f"{BASE_URL}{r_path}")
                 dash_pg.wait_visible(*DashboardPage.LAYOUT, timeout=15)

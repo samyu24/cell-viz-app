@@ -105,7 +105,7 @@ const MainLayout: React.FC = () => {
   }
 
   return (
-    <div id="app-main-layout" className="min-h-screen bg-[#eef5f1] text-slate-800 flex font-sans">
+    <div id="app-main-layout" className="min-h-screen bg-[#eef5f1] text-slate-800 flex flex-col md:flex-row font-sans overflow-x-hidden">
       {/* Hide global sidebar if an experiment workspace is active, so the workspace has full focus with its own sidebar header */}
       {!activeExperiment && (
         <Sidebar
@@ -117,7 +117,7 @@ const MainLayout: React.FC = () => {
         />
       )}
 
-      <main className={`flex-1 ${activeExperiment ? 'h-screen overflow-hidden flex flex-col' : 'overflow-y-auto'}`}>
+      <main className={`flex-1 min-w-0 ${activeExperiment ? 'h-screen overflow-hidden flex flex-col' : 'overflow-y-auto'}`}>
         {activeExperiment ? (
           <ExperimentWorkspace
             experiment={activeExperiment}

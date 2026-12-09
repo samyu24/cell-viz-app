@@ -33,7 +33,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
   return (
     <aside
       id="sidebar-navigation"
-      className="w-64 bg-[#0d1f13] text-[#eef5f1] flex flex-col justify-between shrink-0 border-r border-[#1a3321] select-none h-screen sticky top-0"
+      className="w-full md:w-64 bg-[#0d1f13] text-[#eef5f1] flex flex-col justify-between shrink-0 border-b md:border-b-0 md:border-r border-[#1a3321] select-none md:h-screen md:sticky md:top-0"
     >
       <div>
         {/* Brand Header */}
