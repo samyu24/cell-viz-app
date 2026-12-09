@@ -23,7 +23,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -96,6 +96,7 @@ jobs:
             cat server_phase1.log || true
             exit 1
           fi
+          curl -fsS http://127.0.0.1:3000/ | grep -q "root" || (cat server_phase1.log || true; exit 1)
 
           appium --allow-insecure="*:chromedriver_autodownload" > appium.log 2>&1 &
           APPIUM_PID=$!
@@ -114,15 +115,12 @@ jobs:
           fi
 
       - name: Run 300 Selenium UI Tests
-        continue-on-error: true
         run: python tests/test_selenium.py
 
       - name: Run 300 Appium Mobile Web Tests
-        continue-on-error: true
         run: python tests/test_appium.py || (cat appium.log || true; exit 1)
 
       - name: Run 300 Vulnerability & Security Tests
-        continue-on-error: true
         run: python tests/test_vulnerability.py
 
       - name: Restart server for High-Concurrency Load Tests
@@ -142,10 +140,10 @@ jobs:
           curl -fsS http://127.0.0.1:3000/api/health
 
       - name: Run 300 Load & Performance Tests
-        continue-on-error: true
         run: python tests/test_load.py
 
       - name: Generate Excel Test Report (1,200 Test Cases)
+        if: always()
         run: python tests/generate_excel_report.py
 
       - name: Upload Excel Test Report Artifact

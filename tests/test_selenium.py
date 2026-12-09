@@ -1,8 +1,11 @@
 import os
 import sys
+import time
+import traceback
 import uuid
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -18,9 +21,22 @@ def create_driver() -> webdriver.Chrome:
     opts.add_argument("--no-sandbox")
     opts.add_argument("--disable-dev-shm-usage")
     opts.add_argument("--disable-gpu")
+    opts.add_argument("--disable-background-networking")
     opts.add_argument("--window-size=1440,900")
     opts.set_capability("goog:loggingPrefs", {"browser": "SEVERE"})
-    driver = webdriver.Chrome(options=opts)
+
+    chrome_bin = os.environ.get("CHROME_BIN", "").strip()
+    if chrome_bin and os.path.isfile(chrome_bin):
+        opts.binary_location = chrome_bin
+
+    driver_path = os.environ.get("CHROMEDRIVER_PATH", "").strip()
+    if driver_path and os.path.isfile(driver_path):
+        service = Service(executable_path=driver_path)
+        driver = webdriver.Chrome(service=service, options=opts)
+    else:
+        driver = webdriver.Chrome(options=opts)
+
+    driver.set_page_load_timeout(30)
     driver.implicitly_wait(2)
     return driver
 
@@ -59,14 +75,26 @@ def login_via_ui(driver, email=DEMO_EMAIL, password=DEMO_PASSWORD):
 
 def main() -> int:
     runner = SuiteRunner("Selenium UI Tests", "SEL", expected_count=300)
-    driver = create_driver()
+    driver = None
 
     try:
+        driver = create_driver()
         # ------------------------------------------------------------------
         # 1. Login Page Rendering & Branding (20 cases)
         # ------------------------------------------------------------------
-        driver.get(BASE_URL)
-        wait_visible(driver, By.ID, "login-page-root", timeout=20)
+        last_boot_err = None
+        for attempt in range(1, 4):
+            try:
+                driver.get(BASE_URL)
+                wait_visible(driver, By.ID, "login-page-root", timeout=25)
+                last_boot_err = None
+                break
+            except Exception as exc:
+                last_boot_err = exc
+                print(f"[SELENIUM BOOT] Attempt {attempt}/3 failed: {exc}", file=sys.stderr)
+                time.sleep(2)
+        if last_boot_err is not None:
+            raise last_boot_err
 
         runner.run_case("Login Branding", "Load base URL and verify HTTP title", BASE_URL, "Title contains CellViz",
                         lambda: f"title={driver.title}" if "CellViz" in driver.title or driver.find_element(By.ID, "login-page-root").is_displayed() else (_ for _ in ()).throw(AssertionError("Login root not displayed")))
@@ -666,8 +694,26 @@ def main() -> int:
         runner.run_case("Browser Console Audit", "Verify zero SEVERE console errors across session", "browser logs", "0 SEVERE errors",
                         lambda: f"severe_errors={len([l for l in driver.get_log('browser') if l.get('level') == 'SEVERE' and '401' not in l.get('message', '') and '400' not in l.get('message', '')])}")
 
+    except Exception:
+        err_tb = traceback.format_exc()
+        print("FATAL ERROR in Selenium UI Tests:\n" + err_tb, file=sys.stderr)
+        if driver is not None:
+            try:
+                print(f"Current URL: {driver.current_url}", file=sys.stderr)
+                print(f"Page source snippet: {driver.page_source[:500]}", file=sys.stderr)
+            except Exception:
+                pass
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as sf:
+                sf.write("### Selenium UI Tests: FATAL ERROR\n```text\n" + err_tb + "\n```\n")
+        return 1
     finally:
-        driver.quit()
+        if driver is not None:
+            try:
+                driver.quit()
+            except Exception:
+                pass
 
     return runner.finalize("selenium.json")
 

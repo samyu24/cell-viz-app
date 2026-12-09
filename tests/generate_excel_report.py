@@ -123,7 +123,12 @@ def write_detail_sheet(wb: Workbook, sheet_name: str, suite_title: str, data: di
                 rec.get("duration_ms", 0),
                 rec.get("status", ""),
             ]
-        ws.append(row_vals)
+        sanitized_vals = [
+            "".join(ch for ch in val if ord(ch) >= 32 or ch in "\t\n\r")
+            if isinstance(val, str) else val
+            for val in row_vals
+        ]
+        ws.append(sanitized_vals)
         fill = ZEBRA_FILL if idx % 2 == 0 else None
         style_range(ws, 1, idx, max_col, idx, font=REG_FONT, fill=fill, alignment=Alignment(vertical="center", wrap_text=True), border=THIN_BORDER)
         status_cell = ws.cell(row=idx, column=max_col)
