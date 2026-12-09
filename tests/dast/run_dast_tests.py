@@ -10,7 +10,8 @@ import requests
 
 TESTS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROOT_DIR = os.path.abspath(os.path.join(TESTS_ROOT, ".."))
-sys.path.insert(0, TESTS_ROOT)
+if TESTS_ROOT not in sys.path:
+    sys.path.append(TESTS_ROOT)
 
 from common import (
     BASE_URL,
@@ -21,7 +22,7 @@ from common import (
     export_suite_excel,
     unique_email,
 )
-from dast.zap.parse_zap import extract_zap_alerts, load_zap_report
+from zap.parse_zap import extract_zap_alerts, load_zap_report
 
 
 def b64url(data: bytes) -> str:

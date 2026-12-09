@@ -34,7 +34,7 @@ SAMPLE_WELLS = _sample_wells()
 
 
 class CellVizWebUser(HttpUser):
-    wait_time = between(0.1, 0.4)
+    wait_time = between(0.05, 0.2)
 
     def on_start(self):
         self.headers = {}

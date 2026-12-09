@@ -7,7 +7,8 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 TESTS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, TESTS_ROOT)
+if TESTS_ROOT not in sys.path:
+    sys.path.append(TESTS_ROOT)
 
 from common import (
     APPIUM_URL,
@@ -19,8 +20,8 @@ from common import (
     export_suite_excel,
     unique_email,
 )
-from appium.utils import create_appium_driver
-from appium.pages import MobileDashboardPage, MobileLoginPage
+from utils import create_appium_driver
+from pages import MobileDashboardPage, MobileLoginPage
 
 
 def main() -> int:

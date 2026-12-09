@@ -7,7 +7,8 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
 TESTS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, TESTS_ROOT)
+if TESTS_ROOT not in sys.path:
+    sys.path.append(TESTS_ROOT)
 
 from common import (
     BASE_URL,
@@ -18,8 +19,8 @@ from common import (
     export_suite_excel,
     unique_email,
 )
-from selenium.utils import create_chrome_driver
-from selenium.pages import (
+from utils import create_chrome_driver
+from pages import (
     DashboardPage,
     ExperimentWorkspacePage,
     ExperimentsLogPage,
