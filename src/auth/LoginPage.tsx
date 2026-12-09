@@ -53,7 +53,7 @@ export const LoginPage: React.FC = () => {
           <h1 className="text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight text-white mb-6">
             Precision MTT Assay & Fluorescence Cytometry
           </h1>
-          
+
           <p className="text-slate-300 text-lg leading-relaxed max-w-lg mb-8">
             CellViz Pro unifies 4-parameter logistic dose-response curve fitting, Z'-factor quality validation, and multi-channel fluorescence microscopy segmentation in one clinical-grade workspace.
           </p>
@@ -167,7 +167,7 @@ export const LoginPage: React.FC = () => {
                 setIsSignup(!isSignup);
                 setError(null);
               }}
-              className="font-bold text-[#2d5a3c] hover:underline ml-1"
+              className="font-bold text-[#2d5a3c] hover:underline ml-1 py-1 px-1.5 inline-block"
             >
               {isSignup ? 'SIGN IN' : 'REGISTER HERE'}
             </button>

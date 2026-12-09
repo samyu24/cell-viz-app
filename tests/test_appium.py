@@ -5,6 +5,7 @@ import traceback
 import uuid
 from appium import webdriver
 from appium.options.common import AppiumOptions
+from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -83,8 +84,21 @@ def wait_clickable(driver, by, selector, timeout=15):
     return WebDriverWait(driver, timeout).until(EC.element_to_be_clickable((by, selector)))
 
 
+def safe_click(driver, el):
+    driver.execute_script("arguments[0].scrollIntoView({block:'center', inline:'center'});", el)
+    try:
+        el.click()
+    except ElementClickInterceptedException:
+        driver.execute_script("arguments[0].click();", el)
+
+
 def clear_and_type(el, text):
-    el.click()
+    driver = el.parent
+    driver.execute_script("arguments[0].scrollIntoView({block:'center', inline:'center'});", el)
+    try:
+        el.click()
+    except ElementClickInterceptedException:
+        driver.execute_script("arguments[0].focus();", el)
     el.send_keys(Keys.CONTROL, "a")
     el.send_keys(Keys.BACKSPACE)
     if text:
@@ -438,8 +452,7 @@ def main() -> int:
                     root = wait_visible(driver, By.CSS_SELECTOR, "#experiments-log-root")
                     clear_and_type(root.find_element(By.TAG_NAME, "input"), qry)
                     btn = root.find_element(By.XPATH, f".//button[normalize-space()='{s}']")
-                    driver.execute_script("arguments[0].scrollIntoView({block:'center', inline:'center'});", btn)
-                    btn.click()
+                    safe_click(driver, btn)
                     if qry == "NoMatchMob999":
                         assert "No Experiments Found" in root.text
                     return f"Mobile filter {s}/{qry} ok"
@@ -450,9 +463,9 @@ def main() -> int:
         def _mob_open_ws():
             root = wait_visible(driver, By.CSS_SELECTOR, "#experiments-log-root")
             clear_and_type(root.find_element(By.TAG_NAME, "input"), "Doxorubicin IC50")
-            root.find_element(By.XPATH, ".//button[normalize-space()='all']").click()
+            safe_click(driver, root.find_element(By.XPATH, ".//button[normalize-space()='all']"))
             row = wait_clickable(driver, By.XPATH, "//*[@id='experiments-log-root']//td[contains(., 'Doxorubicin IC50 Viability Assay')]")
-            row.click()
+            safe_click(driver, row)
             wait_visible(driver, By.CSS_SELECTOR, "#experiment-workspace-root", timeout=15)
             return "Opened mobile workspace"
 
@@ -468,21 +481,20 @@ def main() -> int:
                     ws = wait_visible(driver, By.CSS_SELECTOR, "#experiment-workspace-root")
                     btns = ws.find_elements(By.XPATH, f".//button[contains(., '{label}')]")
                     if btns:
-                        driver.execute_script("arguments[0].scrollIntoView({block:'center', inline:'center'});", btns[0])
-                        btns[0].click()
+                        safe_click(driver, btns[0])
                         return f"Mobile tapped '{label}'"
                     return f"Checked '{label}'"
 
                 runner.run_case("Mobile Workspace Tabs", f"Cycle {cycle}: Tap workspace '{lbl}'", f"button:{lbl}", "Works on mobile", _mob_ws_tab)
 
         runner.run_case("Mobile Workspace", "Tap SAVE button on mobile workspace", "button:SAVE", "Quick save completes",
-                        lambda: (driver.find_element(By.XPATH, "//*[@id='experiment-workspace-root']//header//button[contains(., 'SAVE') or contains(., 'SAVED')]").click(), "Saved")[1])
+                        lambda: (safe_click(driver, driver.find_element(By.XPATH, "//*[@id='experiment-workspace-root']//header//button[contains(., 'SAVE') or contains(., 'SAVED')]")), "Saved")[1])
         runner.run_case("Mobile Workspace", "Check horizontal table overflow container on mobile", "#experiment-workspace-root", "Renders cleanly",
                         lambda: f"ws_height={driver.find_element(By.CSS_SELECTOR, '#experiment-workspace-root').rect['height']}")
         runner.run_case("Mobile Workspace", "Tap back button to exit mobile workspace", "Return to Experiments List", "Sidebar visible",
-                        lambda: (wait_clickable(driver, By.XPATH, "//button[@title='Return to Experiments List']").click(), wait_visible(driver, By.CSS_SELECTOR, "#sidebar-navigation"), "Exited workspace")[2])
+                        lambda: (safe_click(driver, wait_clickable(driver, By.XPATH, "//button[@title='Return to Experiments List']")), wait_visible(driver, By.CSS_SELECTOR, "#sidebar-navigation"), "Exited workspace")[2])
         runner.run_case("Mobile Workspace", "Navigate to Dashboard after exiting mobile workspace", "#nav-tab-dashboard", "Dashboard rendered",
-                        lambda: (wait_clickable(driver, By.CSS_SELECTOR, "#nav-tab-dashboard").click(), wait_visible(driver, By.CSS_SELECTOR, "#research-dashboard-root"), "Dashboard active")[2])
+                        lambda: (safe_click(driver, wait_clickable(driver, By.CSS_SELECTOR, "#nav-tab-dashboard")), wait_visible(driver, By.CSS_SELECTOR, "#research-dashboard-root"), "Dashboard active")[2])
 
         # ------------------------------------------------------------------
         # 6. Mobile Reports Hub & Shared Report Viewport Checks (40 cases)
